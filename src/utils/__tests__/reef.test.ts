@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  altaReef, curvaReef, entregaDeRemitoReef, esTalleUs, leerListaReef, marketplaceReef, remitoReefDeExcel, skuEsDeReef, talleSkuReef, tituloReef, type ListaReef,
+  altaReef, curvaReef, entregaDeRemitoReef, esTalleEurReef, esTalleUs, talleArDeEur, talleEurDeAr, leerListaReef, marketplaceReef, remitoReefDeExcel, skuEsDeReef, talleSkuReef, tituloReef, type ListaReef,
 } from '../reef';
 import { leerTextoEntregaFamily, talleFamily } from '../controlFamily';
 import type { AltaFamily } from '../cargaFamily';
@@ -63,6 +63,20 @@ describe('Reef: curvas de la lista (26-nov-2026)', () => {
     expect(curvaReef('40 (1) / 40 (2)')).toBeNull();
   });
 
+  it('calzado de 30 en adelante viene en talle europeo: en Shopify va uno menos (30-nov-2026)', () => {
+    const c = (t: string) => curvaReef(t)!.talles;
+    expect(esTalleEurReef({ hoja: 'CALZADO', linea: 'CALZADO WALL SHOES GUYS', talles: c('40 (1) / 41 (2) = 3') })).toBe(true);
+    expect(esTalleEurReef({ hoja: 'CALZADO', linea: 'CALZADO WALL SHOES GIRLS', talles: c('35 (2) / 36 (4) = 6') })).toBe(true);
+    // Ojotas (dobles o no), talles de EE.UU. e indumentaria no se tocan.
+    expect(esTalleEurReef({ hoja: 'OJOTAS', linea: 'OJOTA', talles: c('39-40 (2) / 41-42 (4) = 6') })).toBe(false);
+    expect(esTalleEurReef({ hoja: 'OJOTAS', linea: 'OJOTA', talles: c('38 (2) / 39 (4) = 6') })).toBe(false);
+    expect(esTalleEurReef({ hoja: 'CALZADO', linea: 'CALZADO', talles: c('8 (2) / 9 (3) = 5') })).toBe(false);
+    expect(esTalleEurReef({ hoja: 'INDUMENTARIA', linea: 'WALKSHORTS', talles: c('30 (1) / 32 (2) = 3') })).toBe(false);
+    expect(talleArDeEur('43')).toBe('42');
+    expect(talleEurDeAr('42')).toBe('43');
+    expect(talleArDeEur('M')).toBe('M');
+  });
+
   it('talles de EE.UU. solo en calzado y ojotas, numéricos de hasta 15', () => {
     expect(esTalleUs('CALZADO', curvaReef('8 (2) / 9 (3) = 5')!.talles)).toBe(true);
     expect(esTalleUs('OJOTAS', curvaReef('6 (2) /7 (4) = 6')!.talles)).toBe(true);
@@ -114,11 +128,12 @@ describe('Reef: remito + lista → entrega', () => {
 
   it('precios y descripción de la lista; talles = curva × cantidad de curvas', () => {
     expect(ren('27112280')).toMatchObject({ descripcion: 'SHAKA BLACK/WHITE', precioMayor: 49995, precioPublico: 99990, cantidad: 12 });
-    expect(ren('27112280').talles.map((t) => `${t.talle}:${t.cantidad}`).join(' ')).toBe('40:1 41:2 42:3 43:3 44:2 45:1');
-    expect(ren('27112289').talles.map((t) => `${t.talle}:${t.cantidad}`).join(' ')).toBe('35:2 36:4 37:6 38:6 39:4 40:2');
+    // Calzado: la curva de la lista es europea (40…45); en Shopify va el argentino, uno menos (39…44).
+    expect(ren('27112280').talles.map((t) => `${t.talle}:${t.cantidad}`).join(' ')).toBe('39:1 40:2 41:3 42:3 43:2 44:1');
+    expect(ren('27112289').talles.map((t) => `${t.talle}:${t.cantidad}`).join(' ')).toBe('34:2 35:4 36:6 37:6 38:4 39:2');
     expect(entrega.documento).toEqual({ tipo: 'remito', numero: '0067-00003073', remito: '0067-00003073', total: 0 });
     expect(entrega).toMatchObject({ nombre: 'Remito 0067-00003073', fecha: '2026-11-25', origen: 'foto' });
-    expect(avisos).toEqual([]);
+    expect(avisos).toEqual([expect.stringMatching(/27112280, 27112289\): se carga en talle argentino, uno menos \(EUR 43 = AR 42\)/)]);
   });
 
   it('lo que no se puede saber queda sin talles y con una duda (nunca se adivina)', () => {
@@ -169,7 +184,7 @@ describe('Reef: remito digital (Excel, 26-nov-2026)', () => {
   it('con la lista: talles por la curva, origen Excel, total del remito; avisa si el importe no es PMV − 15%', () => {
     const { entrega } = entregaDeRemitoReef(remitoReefDeExcel(FILAS), lista, '2026-11-26', 'excel');
     expect(entrega).toMatchObject({ origen: 'excel', nombre: 'Remito 0067-00003073', documento: { tipo: 'remito', numero: '0067-00003073', total: 1609949 } });
-    expect(entrega.renglones[0].talles.map((t) => `${t.talle}:${t.cantidad}`).join(' ')).toBe('40:1 41:2 42:3 43:3 44:2 45:1');
+    expect(entrega.renglones[0].talles.map((t) => `${t.talle}:${t.cantidad}`).join(' ')).toBe('39:1 40:2 41:3 42:3 43:2 44:1');
     // 509.949 / 12 = 42.495,75 = 49.995 − 15%: sin duda. 1.100.000 / 24 = 45.833,33: duda.
     expect(entrega.dudas!.join(' ')).not.toMatch(/27112280/);
     expect(entrega.dudas!.join(' ')).toMatch(/27112289: el remito dice \$1\.100\.000 por 24 u\..*PMV − 15% da \$42\.495,75/);
@@ -222,7 +237,8 @@ describe('Reef: Shopify y altas', () => {
     const a = altaReef(entrega.renglones[0], l).accion as AltaFamily;
     expect(a).toMatchObject({ titulo: 'Zapatillas Reef Shaka Negro Blanco', vendor: 'Reef', productType: 'Zapatillas', precio: 99990, costo: 42495.75, precioEditable: true });
     expect(a.etiquetas).toEqual(['27112280', 'Calzado', 'Zapatillas', 'reef']);
-    expect(a.variantes[0]).toEqual({ talle: '40', sku: '27112280.040', cantidad: 1 });
+    // Talle argentino en Shopify, SKU con el europeo de la caja (como la Shaka Gris: talle 42 = 27112281.043).
+    expect(a.variantes.map((v) => `${v.talle}=${v.sku}`)).toEqual(['39=27112280.040', '40=27112280.041', '41=27112280.042', '42=27112280.043', '43=27112280.044', '44=27112280.045']);
     const ojota = altaReef(entrega.renglones[1], l).accion as AltaFamily;
     expect(ojota.variantes.map((v) => `${v.talle}=${v.sku}`)).toEqual(['39 / 40=27103265.3940', '41 / 42=27103265.4142', '43 / 44=27103265.4344', '45 / 46=27103265.4546']);
     const rin = altaReef(entrega.renglones[2], l).accion as AltaFamily;
