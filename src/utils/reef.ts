@@ -11,6 +11,9 @@
 //   · Talles: la cantidad del remito ÷ las unidades de la curva = cuántas curvas llegaron;
 //     cada talle de la curva × esa cantidad. Talles de EE.UU. (parte del calzado y casi todas
 //     las ojotas) NO se convierten solos: falta la tabla de Reef. Se escriben a mano.
+//   · Calzado con talles de 30 en adelante: la lista y la caja vienen en talle EUROPEO
+//     (etiqueta de la Shaka: EUR 43 = AR 42). En Shopify va el ARGENTINO = EUR − 1; el SKU
+//     conserva el europeo, como la etiqueta de la caja (talle 42 → 27112281.043). 30-nov-2026.
 // SKU de los nuevos = código.talle (27112280.040, 272222167.S, 27103265.3940), como los
 // Reef que ya están en la tienda; etiqueta = el código.
 // ============================================================================
@@ -117,6 +120,22 @@ export function esTalleUs(hoja: string, talles: TalleCurva[]): boolean {
   if (!/CALZADO|OJOTA|SANDAL/.test(h) || !talles.length) return false;
   return talles.every((t) => /^\d+$/.test(t.talle) && Number(t.talle) <= 15);
 }
+
+/**
+ * Calzado (hoja o línea CALZADO, no ojotas) con talles sueltos numéricos de 30 en adelante: vienen en talle
+ * EUROPEO (30-nov-2026, gax, con la etiqueta de la caja de la Shaka: EUR 43 = AR 42). En Shopify van en talle
+ * argentino = EUR − 1, y el SKU conserva el europeo (el de la caja). Se calcula de la hoja, la línea y la curva,
+ * así vale también para la lista ya guardada en la base.
+ */
+export function esTalleEurReef(a: Pick<ArticuloReef, 'hoja' | 'linea' | 'talles'>): boolean {
+  const donde = `${norm(a.hoja)} ${norm(a.linea)}`;
+  if (!/CALZADO/.test(donde) || /OJOTA|SANDAL|SLIDE/.test(donde) || !a.talles.length) return false;
+  return a.talles.every((t) => /^\d+$/.test(t.talle) && Number(t.talle) >= 30 && Number(t.talle) <= 50);
+}
+/** Talle europeo de la lista → argentino de Shopify (43 → 42). */
+export const talleArDeEur = (t: string) => (/^\d+$/.test(t) ? String(Number(t) - 1) : t);
+/** Talle argentino de Shopify → europeo de la caja y el SKU (42 → 43). */
+export const talleEurDeAr = (t: string) => (/^\d+$/.test(t) ? String(Number(t) + 1) : t);
 
 /**
  * Lee la lista de precios de Reef: en cada hoja busca las filas de encabezado (Linea, Artículo, Descripción,
@@ -227,6 +246,7 @@ export function entregaDeRemitoReef(doc: RemitoReef, lista: ListaReef | null, ho
   const arts = new Map((lista?.articulos ?? []).map((a) => [a.codigo, a]));
   if (!arts.size) avisos.push('Todavía no está cargada la lista de precios de Reef: los artículos quedan sin precio ni talles. Subí la lista y volvé a leer el remito.');
   const porCodigo = new Map<string, RenglonFamily>();
+  const pasadosAr: string[] = [];
   for (const r of doc.renglones) {
     const codigo = alnum(r.codigo);
     if (!codigo) continue;
@@ -253,7 +273,9 @@ export function entregaDeRemitoReef(doc: RemitoReef, lista: ListaReef | null, ho
         dudas.push(`${codigo} (${a.descripcion}): llegaron ${cantidad} y la curva de la lista es de ${u} (${textoCurva(a.talles)}): no es una cantidad justa de curvas. Escribí los talles en «✏️ Ver o corregir».`);
       } else {
         const k = cantidad / u;
-        renglon.talles = a.talles.map((t) => ({ talle: t.talle, cantidad: t.cantidad * k }));
+        const eur = esTalleEurReef(a);
+        renglon.talles = a.talles.map((t) => ({ talle: eur ? talleArDeEur(t.talle) : t.talle, cantidad: t.cantidad * k }));
+        if (eur) pasadosAr.push(codigo);
         if (a.unidades && a.unidades !== u) dudas.push(`${codigo}: la lista dice ${a.unidades} unidades por curva pero los talles suman ${u}; usé los talles (${textoCurva(a.talles)}). Revisalo.`);
         const impresos = tallesImpresos(r.talles);
         const faltan = impresos.filter((x) => !a.talles.some((t) => coincideImpreso(x, t.talle)));
@@ -274,6 +296,7 @@ export function entregaDeRemitoReef(doc: RemitoReef, lista: ListaReef | null, ho
   }
   if (!porCodigo.size) throw new Error('No encontré artículos en el remito.');
   if (!doc.fecha) avisos.push('El remito no trae la fecha (o no se leyó): se usó la de hoy (se puede corregir).');
+  if (pasadosAr.length) avisos.push(`Calzado en talle europeo (${[...new Set(pasadosAr)].join(', ')}): se carga en talle argentino, uno menos (EUR 43 = AR 42). El SKU conserva el europeo de la caja.`);
   const numero = String(doc.numero ?? '').trim();
   return {
     entrega: {
@@ -386,8 +409,10 @@ export function altaReef(r: RenglonFamily, lista: ListaReef | null): OpcionCarga
   if (!r.talles.length && !unico) return { ...base, accion: null, bloqueo: art?.us ? 'Viene en talle de EE.UU.: escribí los talles argentinos en «✏️ Ver o corregir».' : 'No sé los talles: escribilos en «✏️ Ver o corregir».' };
   if (!(r.precioMayor > 0)) return { ...base, accion: null, bloqueo: 'Falta el PMV (de ahí sale el costo). Corregilo en «✏️ Ver o corregir» o subí la lista de precios.' };
   if (!(r.precioPublico > 0)) return { ...base, accion: null, bloqueo: 'Falta el PVP (precio de venta). Corregilo en «✏️ Ver o corregir» o subí la lista de precios.' };
+  // Calzado en talle europeo: el talle de la entrega ya es el argentino; el SKU lleva el europeo de la caja (42 → .043).
+  const eur = !!art && esTalleEurReef(art);
   const variantes = r.talles.length
-    ? r.talles.map((t) => ({ talle: talleVarianteReef(t.talle), sku: `${alnum(r.codigo)}.${talleSkuReef(t.talle)}`, cantidad: t.cantidad }))
+    ? r.talles.map((t) => ({ talle: talleVarianteReef(t.talle), sku: `${alnum(r.codigo)}.${talleSkuReef(eur ? talleEurDeAr(talleReef(t.talle)) : t.talle)}`, cantidad: t.cantidad }))
     : [{ talle: 'Default Title', sku: alnum(r.codigo), cantidad: r.cantidad }];
   const repetidos = variantes.filter((v, i) => variantes.findIndex((x) => x.talle === v.talle) !== i).map((v) => v.talle);
   if (repetidos.length) return { ...base, accion: null, bloqueo: `El talle ${[...new Set(repetidos)].join(', ')} está dos veces.` };
