@@ -68,6 +68,15 @@ describe('modelo con sus talles', () => {
     expect(m.aviso).toMatch(/1 vendidos de talles que ya no existen/);
   });
 
+  it('vendido sin preparar = comprometido de cada sucursal (30-nov-2026)', () => {
+    const v = variante('v40', '40', 1, 10);
+    v.inventoryItem.mar!.quantities.push({ name: 'committed', quantity: 2 });
+    v.inventoryItem.idl!.quantities.push({ name: 'committed', quantity: 1 });
+    const mm = armarModelo('converse', producto([v, variante('v41', '41', null, 0)]), new Map());
+    expect(mm.variantes.map(x => [x.talle, x.sinPrepMartinez, x.sinPrepId])).toEqual([['40', 2, 1], ['41', 0, 0]]);
+    expect(mm).toMatchObject({ sinPrepMartinez: 2, sinPrepId: 1 });
+  });
+
   it('sin alta en la sucursal NO es cero', () => {
     expect(m.variantes[0].martinez).toBeNull();
   });
@@ -102,7 +111,7 @@ describe('qué es zapatilla', () => {
 });
 
 describe('filtros', () => {
-  const mod = (titulo: string, v15: number, v3: number, calzado = true) => ({ productId: titulo, titulo, codigo: null, estado: 'ACTIVE', calzado, vendidos15: v15, vendidos3: v3, martinez: 0, idStock: 1, variantes: [] }) as ModeloReposicion;
+  const mod = (titulo: string, v15: number, v3: number, calzado = true) => ({ productId: titulo, titulo, codigo: null, estado: 'ACTIVE', calzado, vendidos15: v15, vendidos3: v3, martinez: 0, idStock: 1, sinPrepMartinez: 0, sinPrepId: 0, variantes: [] }) as ModeloReposicion;
   const modelos = [mod('A', 6, 0), mod('B', 10, 1), mod('C', 7, 5), mod('D', 5, 5), mod('Remera', 20, 9, false)];
   it('mínimo de ventas en 15 días, solo zapatillas, orden por 15 o 3 días', () => {
     expect(filtrarModelos(modelos, { minimo: 6, soloCalzado: true, orden: 'v15' }).map(m => m.titulo)).toEqual(['B', 'C', 'A']);
@@ -128,6 +137,7 @@ describe('lectura de Shopify', () => {
       }
       if (q.includes('RepoLineas')) return { order: { lineItems: pag([linea('v39', 2)]) } };
       if (q.includes('RepoVariantes')) {
+        expect(q).toContain('"committed"');
         expect(vars).toMatchObject({ q: 'product_id:P1', mar: 'L1', idl: 'L2' });
         const p = producto();
         return { productVariants: pag(p.variants.nodes.map(v => ({ ...v, product: { ...p, variants: undefined } }))) };

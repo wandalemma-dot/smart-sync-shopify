@@ -74,7 +74,12 @@ export interface VarianteReposicion {
   vendidos3: number;
   martinez: number | null;
   idStock: number | null;
+  /** Vendido y todavía sin preparar (cantidad «committed» de Shopify) en cada sucursal. */
+  sinPrepMartinez: number;
+  sinPrepId: number;
   motivo?: string;
+  /** Por qué no hay stock de iD del Excel para este talle (sin código, talle a revisar, no está en el Excel). */
+  motivoId?: string;
 }
 export interface ModeloReposicion {
   productId: string;
@@ -86,6 +91,8 @@ export interface ModeloReposicion {
   vendidos3: number;
   martinez: number;
   idStock: number;
+  sinPrepMartinez: number;
+  sinPrepId: number;
   variantes: VarianteReposicion[];
   aviso?: string;
 }
@@ -135,8 +142,8 @@ export function acumularVentas(acc: VentasAcumuladas, ordenes: OrdenVenta[], mar
 }
 
 // ---------- 2) Armar cada modelo con sus talles y stock ----------
-function cantidad(level: Level | undefined): number | null {
-  const value = level?.quantities.find(q => q.name === 'available')?.quantity;
+function cantidad(level: Level | undefined, nombre = 'available'): number | null {
+  const value = level?.quantities.find(q => q.name === nombre)?.quantity;
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
@@ -191,6 +198,8 @@ export function armarModelo(marca: MarcaId, p: ProductoShopify, ventas: Map<stri
       vendidos3: vs.v3,
       martinez: cantidad(v.inventoryItem?.mar),
       idStock: cantidad(v.inventoryItem?.idl),
+      sinPrepMartinez: Math.max(0, cantidad(v.inventoryItem?.mar, 'committed') ?? 0),
+      sinPrepId: Math.max(0, cantidad(v.inventoryItem?.idl, 'committed') ?? 0),
       motivo: conv.ok ? undefined : conv.motivo,
     };
   }).sort((a, b) => compararTalles(a.talle, b.talle));
@@ -212,6 +221,8 @@ export function armarModelo(marca: MarcaId, p: ProductoShopify, ventas: Map<stri
     vendidos3: suma(v => v.vendidos3) + fuera3,
     martinez: suma(v => Math.max(0, v.martinez ?? 0)),
     idStock: suma(v => Math.max(0, v.idStock ?? 0)),
+    sinPrepMartinez: suma(v => v.sinPrepMartinez),
+    sinPrepId: suma(v => v.sinPrepId),
     variantes,
     aviso: avisos.join(' ') || undefined,
   };
@@ -265,8 +276,8 @@ export const VARIANTS_QUERY = `query RepoVariantes($cursor: String, $q: String!,
       id title selectedOptions { name value }
       product { id title vendor productType status tags }
       inventoryItem {
-        mar: inventoryLevel(locationId: $mar) { quantities(names: ["available"]) { name quantity } }
-        idl: inventoryLevel(locationId: $idl) { quantities(names: ["available"]) { name quantity } }
+        mar: inventoryLevel(locationId: $mar) { quantities(names: ["available", "committed"]) { name quantity } }
+        idl: inventoryLevel(locationId: $idl) { quantities(names: ["available", "committed"]) { name quantity } }
       }
     }
   }
@@ -374,11 +385,13 @@ export async function consultarReposicion(
 }
 
 // ---------- 5) Exportar ----------
-export function descargarReposicion(modelos: ModeloReposicion[], marca: MarcaId, porEntrar?: (m: ModeloReposicion, v: VarianteReposicion) => string) {
+export function descargarReposicion(modelos: ModeloReposicion[], marca: MarcaId, porEntrar?: (m: ModeloReposicion, v: VarianteReposicion) => string, fuenteId = 'Shopify') {
   const n = (x: number | null) => x === null ? 'sin alta' : x;
-  const header = ['Producto', 'Código', 'Talle tienda', 'Talle iD', 'Escala', `Vendidos ${DIAS_LARGO} días`, `Vendidos ${DIAS_CORTO} días`, 'Stock Martínez', 'Stock iD', 'Por entrar', 'Estado', 'Revisar'];
+  const header = ['Producto', 'Código', 'Talle tienda', 'Talle iD', 'Escala', `Vendidos ${DIAS_LARGO} días`, `Vendidos ${DIAS_CORTO} días`,
+    'Sin preparar Martínez', 'Sin preparar iD', 'Stock Martínez', `Stock iD (${fuenteId})`, 'Por entrar', 'Estado', 'Revisar'];
   const rows = modelos.flatMap(m => m.variantes.map(v => [
-    m.titulo, m.codigo, v.talle, v.tallePedido, v.escala, v.vendidos15, v.vendidos3, n(v.martinez), n(v.idStock), porEntrar?.(m, v) ?? '', m.estado, v.motivo,
+    m.titulo, m.codigo, v.talle, v.tallePedido, v.escala, v.vendidos15, v.vendidos3, v.sinPrepMartinez, v.sinPrepId,
+    n(v.martinez), v.idStock === null && v.motivoId ? '' : n(v.idStock), porEntrar?.(m, v) ?? '', m.estado, [v.motivo, v.motivoId].filter(Boolean).join(' '),
   ]));
   triggerDownload([header, ...rows].map(r => r.map(escapeCSV).join(',')).join('\n'), `reposicion-${marca}-${todayStamp()}.csv`);
 }
