@@ -1543,9 +1543,9 @@ export async function processFiles(
            const stockMartinez = Number((variant as any).stockMartinez) || 0;
            const costoProtegido = stockMartinez > 0;
            const costoParaMargen = costoProtegido ? costoActual : calculatedCost;
-           // 3-dic-2026 (gax): clásico de iD con precio protegido: el precio que tiene no se cambia (sí el costo).
-           const protegido = config.brand === 'converse' && variantPrice > 0 && esPrecioProtegido(cod);
-           const proposedPrice = protegido ? variantPrice : precioExistente(config.brand, variantPrice, costoParaMargen, calculatedPrice);
+           // 3-dic-2026 (gax): clásico de iD con precio protegido: nunca baja; debajo del sugerido sube al sugerido (sí el costo).
+           const protegido = config.brand === 'converse' && esPrecioProtegido(cod);
+           const proposedPrice = protegido ? (calculatedPrice > variantPrice ? calculatedPrice : variantPrice) : precioExistente(config.brand, variantPrice, costoParaMargen, calculatedPrice);
            const cambiaPrecio = proposedPrice > 0 && proposedPrice !== variantPrice;
            // Comparamos EN CENTAVOS. Antes se comparaba al peso y un costo que
            // en Shopify era 27561.63 se veía distinto de 27561.63 calculado.
