@@ -409,8 +409,22 @@ export function precioAEscribir(a: AjustePrecio, elegido?: number): number | nul
     return a.ok || a.basico ? null : NaN;
   }
   if (!Number.isInteger(p) || p <= 0) return NaN;
+  // 3-dic-2026 (gax): si el precio actual ya llega al margen, nunca se baja.
+  if (bajaConMargen(a, p)) return NaN;
   if (a.regla === 'x2' ? p < a.sugerido : !a.basico && !llegaAl50(p, a.costoNuevo)) return NaN;
   return p;
+}
+/**
+ * 3-dic-2026, gax: un empleado bajó precios de Converse (157002C 168.000 → 159.500, A15206C 168.000 → 94.900)
+ * tocando el precio que proponía la carga, aunque el precio actual ya llegaba al margen. Con el precio actual
+ * en el margen (50%, o lista × 2 en Target) la app no propone ni acepta un precio MÁS BAJO. Subirlo se puede.
+ */
+export function bajaConMargen(a: AjustePrecio, p: number): boolean {
+  return a.ok && a.precioActual !== null && p < a.precioActual;
+}
+/** El botón «usar …» solo aparece si el sugerido no baja el precio actual. */
+export function sugeridoBaja(a: AjustePrecio): boolean {
+  return a.precioActual !== null && a.sugerido < a.precioActual;
 }
 /** «84.900», «$84900» o «84900» → 84900. Lo que no es un número entero queda NaN. */
 export function leerPrecio(s: string): number | undefined {

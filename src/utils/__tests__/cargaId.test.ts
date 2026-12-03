@@ -1,6 +1,6 @@
 // Carga de las entregas de iD en Shopify (12-nov-2026, pedido de gax). Shopify SIMULADO: ninguna escritura real.
 import { describe, it, expect, vi } from 'vitest';
-import { accionesElegidas, ejecutarCargaFamily, leerPrecio, llegaAl50, precioAEscribir, resumenCarga, type CargaFamily, type DepsCarga, type ItemCarga } from '../cargaFamily';
+import { accionesElegidas, bajaConMargen, ejecutarCargaFamily, leerPrecio, sugeridoBaja, llegaAl50, precioAEscribir, resumenCarga, type CargaFamily, type DepsCarga, type ItemCarga } from '../cargaFamily';
 import {
   ajusteDe, costoPromedio, entregaArchivada, estadoCargaFactura, firmaCargaId, formasCodigo, leerEstadoCargaId, leerPendientesId, leerVentasId, noEntraronId, ordenesQueSalen, textoNoEntraron, packDeCarga, planCargaId, precioYCostoAntes, separarDe, talleEnShopify, tablaCargaId,
   type EstadoCargaId, type OrdenPendienteId, type ProductoId, type VarianteId,
@@ -120,6 +120,23 @@ describe('iD: margen y costo con la factura (gax, 12-nov-2026)', () => {
     const a = ajusteDe(remera(), renglon(30000, '156991C'), [])!;
     expect(a.basico).toBe(true);
     expect(precioAEscribir(a)).toBeNull();
+  });
+  it('precio actual en el margen: nunca se baja ni se propone bajarlo (gax, 3-dic-2026)', () => {
+    // 59.900 con costo 22.500 = 54,5%: ya llega. Bajar a 55.900 no se acepta aunque siga arriba del 50%.
+    const a = ajusteDe(remera(), renglon(), [])!;
+    expect(a.ok).toBe(true);
+    expect(bajaConMargen(a, 55900)).toBe(true);
+    expect(Number.isNaN(precioAEscribir(a, 55900))).toBe(true);
+    expect(precioAEscribir(a, 64900)).toBe(64900); // subirlo sí
+    expect(precioAEscribir(a, 59900)).toBeNull(); // el mismo: no se cambia
+    // Básico con margen: tampoco se baja al sugerido.
+    const b = ajusteDe(remera(), renglon(20000, '156991C'), [])!;
+    expect(b.basico).toBe(true);
+    expect(b.ok).toBe(true);
+    expect(Number.isNaN(precioAEscribir(b, b.precioActual! - 1000))).toBe(true);
+    // El botón «usar sugerido» no aparece si el sugerido es más bajo que el precio actual.
+    expect(sugeridoBaja({ ...a, sugerido: 49900 })).toBe(true);
+    expect(sugeridoBaja({ ...a, sugerido: 69900 })).toBe(false);
   });
   it('talles con precios distintos: hay que unificar el precio', () => {
     const p = remera([variante('S', 0), variante('M', 0, { precio: 64900 })]);
