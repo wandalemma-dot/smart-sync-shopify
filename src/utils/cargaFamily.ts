@@ -405,7 +405,8 @@ export const llegaAl50 = (precio: number, costo: number) => precio > 0 && costo 
  * los básicos tienen precio impuesto: la alerta se muestra pero no obliga.
  */
 export function precioAEscribir(a: AjustePrecio, elegido?: number): number | null {
-  if (a.protegido) return null;
+  // Clásico protegido (gax, 3-dic-2026): nunca baja; si está debajo del sugerido (lista × 1,87) sube solo al sugerido.
+  if (a.protegido) return a.sugerido > 0 && (a.precioActual === null || a.precioActual < a.sugerido) ? a.sugerido : null;
   const p = elegido ?? a.precio;
   if (p === undefined || p === a.precioActual) {
     if (a.precioActual === null) return NaN;

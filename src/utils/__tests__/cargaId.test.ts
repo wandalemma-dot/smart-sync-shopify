@@ -1030,14 +1030,20 @@ describe('precio protegido por modelo clásico en iD (gax, 3-dic-2026)', () => {
   it('solo los clásicos de la lista están protegidos', async () => {
     const { esPrecioProtegido } = await import('../conversePreciosFijos');
     for (const c of ['157002C', '156991C', '164726C', '166696C', ' 157197c ']) expect(esPrecioProtegido(c)).toBe(true);
+    const { esPrecioSugerido } = await import('../conversePreciosFijos');
+    for (const c of ['164726C', '164727C']) expect(esPrecioSugerido(c)).toBe(true);
     for (const c of ['156993C', 'A15206C', 'A08788C', '']) expect(esPrecioProtegido(c)).toBe(false);
   });
-  it('la carga nunca cambia el precio de un protegido, aunque no llegue al 50% o se escriba otro', async () => {
+  it('protegido: nunca baja ni se cambia a mano; debajo del sugerido sube al sugerido', async () => {
     const { precioAEscribir } = await import('../cargaFamily');
     const a = { costoNuevo: 90000, precioActual: 168000, precios: [168000], margen: 10, ok: false, basico: true, protegido: true, sugerido: 187000, variantes: [], costos: [], ponderados: [], conservan: [] };
-    expect(precioAEscribir(a)).toBeNull();
-    expect(precioAEscribir(a, 94900)).toBeNull();
-    expect(precioAEscribir(a, 250000)).toBeNull();
-    expect(precioAEscribir({ ...a, precioActual: null, precios: [1, 2] })).toBeNull();
+    // 168.000 por debajo del sugerido 187.000: sube solo al sugerido, aunque se escriba otro.
+    expect(precioAEscribir(a)).toBe(187000);
+    expect(precioAEscribir(a, 94900)).toBe(187000);
+    expect(precioAEscribir(a, 250000)).toBe(187000);
+    expect(precioAEscribir({ ...a, precioActual: null, precios: [1, 2] })).toBe(187000);
+    // En el sugerido o arriba: no se toca (nunca baja).
+    expect(precioAEscribir({ ...a, precioActual: 187000 })).toBeNull();
+    expect(precioAEscribir({ ...a, precioActual: 199900 }, 150000)).toBeNull();
   });
 });

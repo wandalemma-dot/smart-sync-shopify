@@ -667,13 +667,17 @@ function Ajuste({ a, precio, onPrecio }: { a: AjustePrecio; precio?: number; onP
 }
 /** Clásico de iD (gax, 3-dic-2026): el precio no se cambia desde la carga; el costo sí. */
 function AjusteProtegido({ a }: { a: AjustePrecio }) {
+  const sube = precioAEscribir(a);
   return (
     <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 6, background: 'rgba(0,0,0,0.14)' }}>
       <div style={{ display: 'inline-block', padding: '3px 10px', borderRadius: 6, border: `2px solid ${VERDE}`, color: VERDE, fontWeight: 700 }}>
         🔒 Precio protegido por modelo clásico en iD
       </div>
       <div style={{ marginTop: 6 }}>
-        El precio {a.precioActual !== null ? <>({fmt(a.precioActual)}) </> : ''}no se cambia desde la carga: va a la lista × 1,87 (con el 10% de descuento, margen esperado 41,76%). Margen con el costo nuevo ({fmt(a.costoNuevo)}): {pct(a.margen)}.
+        {sube !== null && !Number.isNaN(sube)
+          ? <span style={{ color: AMARILLO }}>Está {a.precioActual !== null ? <>en {fmt(a.precioActual)}, </> : 'con precios distintos, '}debajo del sugerido: se sube a {fmt(sube)} en toda la curva ({a.variantes.length} talles). </span>
+          : <>El precio {a.precioActual !== null ? <>({fmt(a.precioActual)}) </> : ''}no se baja ni se cambia a mano. </>}
+        Va a la lista × 1,87 = {fmt(a.sugerido)} (con el 10% de descuento, margen esperado 41,76%). Margen con el costo nuevo ({fmt(a.costoNuevo)}): {pct(a.margen)}.
       </div>
       {a.costos.length > 0 && <div style={{ opacity: 0.7, marginTop: 6, fontSize: '0.8rem' }}>
         Costo nuevo {fmt(a.costoNuevo)} en {a.costos.map((c) => `${c.talle}${c.actual !== null ? ` (antes ${fmt(c.actual)})` : ''}`).join(', ')}.

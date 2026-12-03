@@ -15,6 +15,7 @@ export const CONVERSE_PRECIO_SUGERIDO: string[] = [
   '157000C', '157002C', '157004C', '157005C', '157196C', '157197C',
   '166582C', '166584C', '166585C', '166586C', '166587C',
   '166694C', '166695C', '166696C',
+  '164726C', '164727C', // 3-dic-2026: clásicos protegidos de gax (van al sugerido)
   '169953C', '169954C', '169955C', '169957C',
   '356991C', '356993C', '356994C', '356996C', '356998C', '356999C', '357196C',
   '756991C', '756993C', '756994C', '756996C', '756998C', '756999C',
@@ -33,7 +34,8 @@ export function esPrecioSugerido(codigo: string): boolean {
 // ----------------------------------------------------------------------------
 // Un empleado bajó precios de básicos desde la carga. gax pasó la lista de los
 // ÚNICOS clásicos cuyo precio la app no puede cambiar: ni la carga de iD ni la
-// sincronización tocan su precio de venta (el costo sí se actualiza). En la
+// sincronización los BAJAN; si están por debajo del sugerido (lista × 1,87) suben
+// solo al sugerido (gax, 3-dic-2026). El costo sí se actualiza. En la
 // carga se muestra el cartel «Precio protegido por modelo clásico en iD».
 // ============================================================================
 export const PRECIO_PROTEGIDO_ID: string[] = [
