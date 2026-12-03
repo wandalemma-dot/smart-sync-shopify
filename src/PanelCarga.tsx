@@ -662,6 +662,29 @@ function Separar({ op, onModoVenta, ocupado }: { op: OpcionCarga; onModoVenta?: 
 const pct = (m: number | null) => (m === null ? '—' : `${Math.floor(m * 10) / 10}%`.replace('.', ','));
 /** Margen con el costo nuevo de la factura y, si no llega al 50%, el precio nuevo para toda la curva. */
 function Ajuste({ a, precio, onPrecio }: { a: AjustePrecio; precio?: number; onPrecio: (p: number | undefined) => void }) {
+  if (a.protegido) return <AjusteProtegido a={a} />;
+  return <AjusteLibre a={a} precio={precio} onPrecio={onPrecio} />;
+}
+/** Clásico de iD (gax, 3-dic-2026): el precio no se cambia desde la carga; el costo sí. */
+function AjusteProtegido({ a }: { a: AjustePrecio }) {
+  return (
+    <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 6, background: 'rgba(0,0,0,0.14)' }}>
+      <div style={{ display: 'inline-block', padding: '3px 10px', borderRadius: 6, border: `2px solid ${VERDE}`, color: VERDE, fontWeight: 700 }}>
+        🔒 Precio protegido por modelo clásico en iD
+      </div>
+      <div style={{ marginTop: 6 }}>
+        El precio {a.precioActual !== null ? <>({fmt(a.precioActual)}) </> : ''}no se cambia desde la carga: va a la lista × 1,87 (con el 10% de descuento, margen esperado 41,76%). Margen con el costo nuevo ({fmt(a.costoNuevo)}): {pct(a.margen)}.
+      </div>
+      {a.costos.length > 0 && <div style={{ opacity: 0.7, marginTop: 6, fontSize: '0.8rem' }}>
+        Costo nuevo {fmt(a.costoNuevo)} en {a.costos.map((c) => `${c.talle}${c.actual !== null ? ` (antes ${fmt(c.actual)})` : ''}`).join(', ')}.
+      </div>}
+      {a.ponderados.length > 0 && <div style={{ opacity: 0.7, marginTop: 2, fontSize: '0.8rem' }}>
+        Costo promedio (ya tenían stock en Martínez): {a.ponderados.map((c) => `${c.talle} ${c.stock} a ${fmt(c.actual)} + ${c.suma} a ${fmt(a.costoNuevo)} → ${fmt(c.costo)}`).join(' · ')}.
+      </div>}
+    </div>
+  );
+}
+function AjusteLibre({ a, precio, onPrecio }: { a: AjustePrecio; precio?: number; onPrecio: (p: number | undefined) => void }) {
   const [texto, setTexto] = useState(precio === undefined ? '' : String(precio));
   const escribir = precioAEscribir(a, precio);
   const falta = Number.isNaN(escribir);

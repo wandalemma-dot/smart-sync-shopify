@@ -27,3 +27,22 @@ const SET = new Set(CONVERSE_PRECIO_SUGERIDO.map((c) => c.toUpperCase()));
 export function esPrecioSugerido(codigo: string): boolean {
   return SET.has(String(codigo || '').trim().toUpperCase());
 }
+
+// ============================================================================
+// PRECIO PROTEGIDO POR MODELO CLÁSICO EN iD (3-dic-2026, gax)
+// ----------------------------------------------------------------------------
+// Un empleado bajó precios de básicos desde la carga. gax pasó la lista de los
+// ÚNICOS clásicos cuyo precio la app no puede cambiar: ni la carga de iD ni la
+// sincronización tocan su precio de venta (el costo sí se actualiza). En la
+// carga se muestra el cartel «Precio protegido por modelo clásico en iD».
+// ============================================================================
+export const PRECIO_PROTEGIDO_ID: string[] = [
+  '156991C', '156994C', '156996C', '156999C', '157000C', '157002C',
+  '157004C', '157005C', '157196C', '157197C', '164726C', '164727C',
+  '166582C', '166584C', '166585C', '166587C', '166694C', '166695C', '166696C',
+];
+const PROTEGIDOS = new Set(PRECIO_PROTEGIDO_ID);
+
+export function esPrecioProtegido(codigo: string): boolean {
+  return PROTEGIDOS.has(String(codigo || '').trim().toUpperCase());
+}
