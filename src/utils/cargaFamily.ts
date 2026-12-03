@@ -366,6 +366,8 @@ export interface AjustePrecio {
   basico: boolean;
   /** Precio que propone la app (la fórmula de iD). */
   sugerido: number;
+  /** Clásico de iD con precio protegido (gax, 3-dic-2026): la carga nunca cambia su precio. */
+  protegido?: boolean;
   /** Todas las variantes del producto (el precio va a la curva entera). */
   variantes: { id: string; talle: string }[];
   /** Variantes a las que se les pone el costo nuevo (las que llegan y las que están en 0 en Martínez). */
@@ -403,6 +405,7 @@ export const llegaAl50 = (precio: number, costo: number) => precio > 0 && costo 
  * los básicos tienen precio impuesto: la alerta se muestra pero no obliga.
  */
 export function precioAEscribir(a: AjustePrecio, elegido?: number): number | null {
+  if (a.protegido) return null;
   const p = elegido ?? a.precio;
   if (p === undefined || p === a.precioActual) {
     if (a.precioActual === null) return NaN;

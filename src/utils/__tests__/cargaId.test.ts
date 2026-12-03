@@ -129,11 +129,15 @@ describe('iD: margen y costo con la factura (gax, 12-nov-2026)', () => {
     expect(Number.isNaN(precioAEscribir(a, 55900))).toBe(true);
     expect(precioAEscribir(a, 64900)).toBe(64900); // subirlo sí
     expect(precioAEscribir(a, 59900)).toBeNull(); // el mismo: no se cambia
-    // Básico con margen: tampoco se baja al sugerido.
+    // Clásico protegido con margen: su precio no se toca (ni para abajo).
     const b = ajusteDe(remera(), renglon(20000, '156991C'), [])!;
     expect(b.basico).toBe(true);
-    expect(b.ok).toBe(true);
-    expect(Number.isNaN(precioAEscribir(b, b.precioActual! - 1000))).toBe(true);
+    expect(b.protegido).toBe(true);
+    expect(precioAEscribir(b, b.precioActual! - 1000)).toBeNull();
+    // Un ex-básico que no está en la lista de protegidos ya no es básico en la carga.
+    const c = ajusteDe(remera(), renglon(20000, 'A15206C'), [])!;
+    expect(c.basico).toBe(false);
+    expect(Number.isNaN(precioAEscribir(c, c.precioActual! - 1000))).toBe(true);
     // El botón «usar sugerido» no aparece si el sugerido es más bajo que el precio actual.
     expect(sugeridoBaja({ ...a, sugerido: 49900 })).toBe(true);
     expect(sugeridoBaja({ ...a, sugerido: 69900 })).toBe(false);
@@ -1019,5 +1023,21 @@ describe('iD: remito sin talles (21-nov-2026, gax: «que nos dé alguna opción 
     const [it] = planCargaId(r(), e, {}).items;
     expect(it.estado).toBe('bloqueado');
     expect(it.motivo).toMatch(/varios productos de Shopify: escribí el remito con los talles/);
+  });
+});
+
+describe('precio protegido por modelo clásico en iD (gax, 3-dic-2026)', () => {
+  it('solo los clásicos de la lista están protegidos', async () => {
+    const { esPrecioProtegido } = await import('../conversePreciosFijos');
+    for (const c of ['157002C', '156991C', '164726C', '166696C', ' 157197c ']) expect(esPrecioProtegido(c)).toBe(true);
+    for (const c of ['156993C', 'A15206C', 'A08788C', '']) expect(esPrecioProtegido(c)).toBe(false);
+  });
+  it('la carga nunca cambia el precio de un protegido, aunque no llegue al 50% o se escriba otro', async () => {
+    const { precioAEscribir } = await import('../cargaFamily');
+    const a = { costoNuevo: 90000, precioActual: 168000, precios: [168000], margen: 10, ok: false, basico: true, protegido: true, sugerido: 187000, variantes: [], costos: [], ponderados: [], conservan: [] };
+    expect(precioAEscribir(a)).toBeNull();
+    expect(precioAEscribir(a, 94900)).toBeNull();
+    expect(precioAEscribir(a, 250000)).toBeNull();
+    expect(precioAEscribir({ ...a, precioActual: null, precios: [1, 2] })).toBeNull();
   });
 });

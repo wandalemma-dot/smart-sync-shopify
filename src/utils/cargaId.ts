@@ -33,7 +33,7 @@ import { claveCodigo, fmt, type FilaChecklist, type RenglonFactura, type Resulta
 import {
   llegaAl50, textoCarga, type TablaItem, type AjustePrecio, type CubiertaOrden, type EleccionesCarga, type LineaFOId, type LineaOrdenId, type ModoVenta, type MoverVenta, type NoEntroCarga, type SepararId, type CargaFamily, type ItemCarga, type LineaReposicion, type OpcionCarga, type PackCarga, type PlanCarga, type ReposicionFamily,
 } from './cargaFamily';
-import { esPrecioSugerido } from './conversePreciosFijos';
+import { esPrecioProtegido } from './conversePreciosFijos';
 import { margenPct } from './margen';
 import { packConocidoId, pareceCodigoPackId, unidadesPorPackId } from './packsId';
 import { CONVERSE_CODE_TABLE } from './converseCurvas';
@@ -487,7 +487,8 @@ export function ajusteDe(p: ProductoId, ren: RenglonFactura, lineas: LineaReposi
   }
   return {
     costoNuevo, precioActual, precios, margen, ok: precioActual !== null && llegaAl50(precioActual, costoNuevo),
-    basico: precio ? precio.basico : esPrecioSugerido(ren.codigo), sugerido: precio ? precio.sugerido : precioId(ren.codigo, lista),
+    // 3-dic-2026 (gax): en la carga de iD solo los clásicos protegidos son básicos, y su precio no se toca.
+    basico: precio ? precio.basico : esPrecioProtegido(ren.codigo), protegido: !precio && esPrecioProtegido(ren.codigo), sugerido: precio ? precio.sugerido : precioId(ren.codigo, lista),
     variantes: p.variantes.map((v) => ({ id: v.id, talle: v.talle })), costos, ponderados, conservan,
   };
 }
