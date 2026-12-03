@@ -8,7 +8,7 @@
 // ============================================================================
 import { useState, type CSSProperties } from 'react';
 import { fmt } from './utils/controlFacturas';
-import { leerPrecio, precioAEscribir, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type ModoVenta, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
+import { bajaConMargen, leerPrecio, precioAEscribir, sugeridoBaja, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type ModoVenta, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
 import { margenPct } from './utils/margen';
 import { ordenesQueSalen, textoNoEntraron, type OrdenQueSale } from './utils/cargaId';
 import { Copiar } from './EntregasPartes';
@@ -683,15 +683,17 @@ function Ajuste({ a, precio, onPrecio }: { a: AjustePrecio; precio?: number; onP
             : <>Margen con el costo nuevo ({fmt(a.costoNuevo)}) y el precio actual ({fmt(a.precioActual)}): <strong style={{ color }}>{pct(a.margen)}</strong>{a.ok ? '' : <span style={{ color }}> — no llega al 50%</span>}.</>}
         {a.basico && !a.ok && a.precioActual !== null && ' Es un básico (precio impuesto): podés dejar el precio como está.'}
       </div>
-      {(obliga || a.basico || precio !== undefined) && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 6 }}>
+      {(obliga || (a.basico && !a.ok) || precio !== undefined) && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 6 }}>
         <span>{obliga ? 'Precio nuevo para toda la curva (obligatorio):' : 'Precio nuevo para toda la curva (opcional):'}</span>
         <input value={texto} onChange={(ev) => cambiar(ev.target.value)} placeholder={a.precioActual !== null ? String(a.precioActual) : ''} inputMode="numeric"
           style={{ ...inputSt, width: 110, borderColor: falta && texto ? ROJO : undefined }} />
-        <button style={{ ...botonChico, padding: '2px 8px' }} onClick={() => cambiar(String(a.sugerido))}>usar {fmt(a.sugerido)}{x2 ? ` (${regla})` : ` (${pct(margenPct(a.sugerido, a.costoNuevo))})`}</button>
+        {!sugeridoBaja(a) && <button style={{ ...botonChico, padding: '2px 8px' }} onClick={() => cambiar(String(a.sugerido))}>usar {fmt(a.sugerido)}{x2 ? ` (${regla})` : ` (${pct(margenPct(a.sugerido, a.costoNuevo))})`}</button>}
         {nuevoMargen !== null && <span style={{ color: falta ? ROJO : VERDE }}>margen {pct(nuevoMargen)}</span>}
       </div>}
       {falta && <div style={{ color: ROJO, marginTop: 2 }}>
-        {precio !== undefined && !Number.isNaN(precio) && Number.isInteger(precio) && precio > 0
+        {precio !== undefined && !Number.isNaN(precio) && Number.isInteger(precio) && precio > 0 && bajaConMargen(a, precio)
+          ? `El precio actual (${fmt(a.precioActual ?? 0)}) ya llega al margen: no se baja. Borrá el precio para dejarlo como está.`
+          : precio !== undefined && !Number.isNaN(precio) && Number.isInteger(precio) && precio > 0
           ? (x2 ? `Ese precio es menor que ${subido ? 'el mínimo para el 50%' : 'la lista × 2'} (${fmt(a.sugerido)}): este artículo no se carga hasta que lo corrijas.` : 'Con ese precio el margen no llega al 50%: este artículo no se carga hasta que lo corrijas.')
           : precio !== undefined && precio !== a.precioActual ? 'Escribí el precio en pesos, sin centavos: este artículo no se carga hasta que lo corrijas.'
           : 'Este artículo no se carga hasta que pongas el precio nuevo.'}
