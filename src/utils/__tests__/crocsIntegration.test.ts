@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import * as XLSX from 'xlsx';
 import { processFiles, buildMatrixProducts, downloadMatrixCSV } from '../syncLogic';
-import { createProducts } from '../createProducts';
+import { createProducts } from './fotosPruebaSync';
 import { planStockWrite } from '../writeStock';
 import { parseCrocs } from '../crocsLogic';
 import { talleCrocs } from '../crocsTalles';

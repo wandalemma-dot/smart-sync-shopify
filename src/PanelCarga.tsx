@@ -8,13 +8,14 @@
 // ============================================================================
 import { useState, type CSSProperties } from 'react';
 import { fmt } from './utils/controlFacturas';
-import { bajaConMargen, leerPrecio, precioAEscribir, sugeridoBaja, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type ModoVenta, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
+import { bajaConMargen, fotosFaltantes, leerPrecio, precioAEscribir, sugeridoBaja, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type ModoVenta, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
 import { margenPct } from './utils/margen';
 import { ordenesQueSalen, textoNoEntraron, type OrdenQueSale } from './utils/cargaId';
 import { Copiar } from './EntregasPartes';
 import { botonChico, botonPrincipal, enlace, inputSt } from './utils/entregasUi';
 import { esTalleUS, talleUS } from './utils/talleDistrinando';
 import type { ColorTarget } from './utils/cargaTarget';
+import { claveColorFoto, MAX_FOTOS_PRODUCTO, subirFotoProducto, type FotoProducto } from './utils/fotosProducto';
 
 // Lo listo va en el color normal: solo resalta lo que necesita atención (12-nov-2026, gax: «hay mucho color»).
 const COLOR_ITEM = { listo: 'inherit', elegir: '#fbbf24', bloqueado: '#f87171', cargado: '#94a3b8' } as const;
@@ -64,6 +65,8 @@ export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, e
   const elegir = (codigo: string, cambio: Partial<Eleccion>) =>
     setElecciones((x) => ({ ...x, [codigo]: { ...(x[codigo] ?? efectivas[codigo] ?? { clave: 'no' }), ...cambio } }));
   const res = resumenCarga(plan, efectivas);
+  // Productos nuevos tildados sin foto: no se crean (4-dic-2026, gax).
+  const sinFoto = plan.items.filter((it) => !quitados.has(it.codigo) && fotosFaltantes(it, efectivas[it.codigo]).length > 0);
   return (
     <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, border: '1px solid rgba(99,102,241,0.6)', background: 'rgba(99,102,241,0.08)' }}>
       <strong>⬆️ Carga en Shopify ({sucursal}): revisá antes de confirmar</strong>
@@ -95,6 +98,9 @@ export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, e
           {res.lineas.length ? `${res.altas ? `${res.altas} nuevo(s) y ` : ''}${res.reposiciones} reposición(es): ${res.unidades} unidades.` : 'No hay nada elegido para cargar.'}
           {quitados.size > 0 && ` Sacaste ${quitados.size} artículo(s) que no llegaron: van al mail del final.`}
         </span>
+        {sinFoto.length > 0 && <span style={{ color: NARANJA, fontSize: '0.84rem', fontWeight: 600 }}>
+          📷 {sinFoto.length === 1 ? `${sinFoto[0].codigo} es un producto nuevo y no tiene foto: no se carga hasta agregarla.` : `${sinFoto.length} productos nuevos sin foto (${sinFoto.map((it) => it.codigo).join(', ')}): no se cargan hasta agregarla.`}
+        </span>}
         {!res.lineas.length && quitados.size > 0 && onMailSolo && <button style={botonChico} disabled={ocupado} onClick={onMailSolo}>Armar el mail de lo que no llegó</button>}
       </div>
     </div>
@@ -219,10 +225,12 @@ function FilaCarga({ it, eleccion, onElegir, onModoVenta, onCantidad, onTabla, o
       {sep?.separar?.length ? <Separar op={sep} onModoVenta={onModoVenta} ocupado={ocupado} /> : null}
       {it.motivo && <div style={{ color: COLOR_ITEM[it.estado], marginTop: 2 }}>{it.estado === 'bloqueado' ? '⛔ ' : ''}{it.motivo}</div>}
       {it.opciones.filter((o) => o.bloqueo && it.opciones.length > 1).map((o) => <div key={o.clave} style={{ opacity: 0.75 }}>· {o.etiqueta}: {o.bloqueo}</div>)}
-      {onColores && it.coloresPosibles && it.estado !== 'cargado' ? <Colores it={it} op={it.opciones.find((o) => o.partes)} titulo={eleccion?.titulo} disabled={ocupado} onColores={onColores} onTitulo={(titulo) => onElegir({ titulo })} /> : null}
+      {onColores && it.coloresPosibles && it.estado !== 'cargado' ? <Colores it={it} op={it.opciones.find((o) => o.partes)} titulo={eleccion?.titulo} disabled={ocupado} onColores={onColores} onTitulo={(titulo) => onElegir({ titulo })}
+        fotosColor={eleccion?.fotosColor} onFotosColor={(color, fotos) => onElegir({ fotosColor: { ...(eleccion?.fotosColor ?? {}), [claveColorFoto(color)]: fotos } })} /> : null}
       {a?.tipo === 'alta' && !op?.partes && <div style={{ marginTop: 4 }}>
         Crear producto nuevo: <input value={eleccion?.titulo ?? a.titulo} onChange={(ev) => onElegir({ titulo: ev.target.value })} style={{ ...inputSt, width: 'min(420px, 100%)' }} />
         {a.precioEditable && <PrecioAlta a={a} precio={eleccion?.precio} disabled={ocupado} onPrecio={(precio) => onElegir({ precio })} />}
+        <FotosAlta fotos={eleccion?.fotos ?? []} nombre={eleccion?.titulo ?? a.titulo} disabled={ocupado} onFotos={(fotos) => onElegir({ fotos })} />
         <div style={{ opacity: 0.8, marginTop: 2 }}>
           {a.vendor ? `Marca ${a.vendor} · ` : ''}Tipo {a.productType}{a.precioEditable ? '' : ` · precio ${fmt(a.precio)}`}{a.lista ? (a.precio > Math.round(a.lista * 2) ? ` (lista ${fmt(a.lista)} × 2 = ${fmt(Math.round(a.lista * 2))} no llega al 50%: subido)` : ` (lista ${fmt(a.lista)} × 2)`) : ''} · costo {fmt(a.costo)}{a.lista && a.bonificacion ? ` (lista − ${a.bonificacion}%)` : ''}{a.lista ? ` · margen ${pct(margenPct(a.precio, a.costo))}` : ''} · {a.variantes.map((v) => `${v.talle === 'Default Title' ? 'sin talle' : v.talle}:${v.cantidad}`).join(' ')} · SKU {a.variantes[0]?.sku}{a.variantes.length > 1 ? '…' : ''} · etiquetas {a.etiquetas.join(', ')}
         </div>
@@ -240,9 +248,10 @@ function FilaCarga({ it, eleccion, onElegir, onModoVenta, onCantidad, onTabla, o
  * unidades que entraron»): cada color es un producto aparte. Ni la factura ni el remito dicen los colores: se escriben
  * acá con sus unidades, y la suma tiene que dar lo que llegó (si no, el artículo no se carga).
  */
-function Colores({ it, op, titulo, disabled, onColores, onTitulo }: {
+type PropsFotosColor = { fotosColor?: Record<string, FotoProducto[]>; onFotosColor: (color: string, fotos: FotoProducto[]) => void };
+function Colores({ it, op, titulo, disabled, onColores, onTitulo, fotosColor, onFotosColor }: {
   it: ItemCarga; op?: OpcionCarga; titulo?: string; disabled: boolean; onColores: (c: ColorTarget[] | null) => void; onTitulo: (t: string) => void;
-}) {
+} & PropsFotosColor) {
   if (!it.colores) {
     const posibles = it.coloresPosibles ?? [];
     return (
@@ -256,12 +265,12 @@ function Colores({ it, op, titulo, disabled, onColores, onTitulo }: {
       </div>
     );
   }
-  return <ColoresEditor key={it.codigo} it={it} op={op} titulo={titulo} disabled={disabled} onColores={onColores} onTitulo={onTitulo} />;
+  return <ColoresEditor key={it.codigo} it={it} op={op} titulo={titulo} disabled={disabled} onColores={onColores} onTitulo={onTitulo} fotosColor={fotosColor} onFotosColor={onFotosColor} />;
 }
 
-function ColoresEditor({ it, op, titulo, disabled, onColores, onTitulo }: {
+function ColoresEditor({ it, op, titulo, disabled, onColores, onTitulo, fotosColor, onFotosColor }: {
   it: ItemCarga; op?: OpcionCarga; titulo?: string; disabled: boolean; onColores: (c: ColorTarget[] | null) => void; onTitulo: (t: string) => void;
-}) {
+} & PropsFotosColor) {
   const [filas, setFilas] = useState(() => (it.colores ?? []).map((c) => ({ color: c.color, cant: String(c.cantidad) })));
   const leer = (x: string) => (/^\s*\d+\s*$/.test(x) ? Number(x) : NaN);
   const cambiar = (nuevas: typeof filas) => { setFilas(nuevas); onColores(nuevas.map((f) => ({ color: f.color, cantidad: leer(f.cant) }))); };
@@ -294,6 +303,8 @@ function ColoresEditor({ it, op, titulo, disabled, onColores, onTitulo }: {
             {x && f.color.trim() && n > 0 ? <span style={{ opacity: 0.8, fontSize: '0.8rem' }}>
               {x.nuevo ? <>→ nuevo «{`${base ?? ''} ${f.color.trim()}`.trim()}» · SKU {x.sku}</> : <>→ suma en «{x.producto}»</>}
             </span> : null}
+            {x?.nuevo && f.color.trim() && n > 0 ? <FotosAlta compacto fotos={fotosColor?.[claveColorFoto(f.color)] ?? []} nombre={`${base ?? ''} ${f.color.trim()}`.trim()}
+              disabled={disabled} onFotos={(fotos) => onFotosColor(f.color, fotos)} /> : null}
             {filas.length > 1 && <button style={{ ...botonChico, padding: '1px 8px' }} disabled={disabled} onClick={() => cambiar(filas.filter((_, j) => j !== i))}>Quitar</button>}
           </div>
         );
@@ -304,6 +315,51 @@ function ColoresEditor({ it, op, titulo, disabled, onColores, onTitulo }: {
           Suman {suma} de {it.unidades} u.{dif === 0 ? ' ✓' : dif < 0 ? ` · faltan ${-dif}` : ` · sobran ${dif}`}
         </span>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Fotos del producto nuevo (4-dic-2026, gax: «un iconito de agregar foto y que eso se cargue en Shopify… que no deje
+ * terminar la carga si no se agregan esas fotos»). Cada foto se sube a Shopify apenas se elige (lugar temporal); el
+ * producto se crea con ellas al confirmar. Sin ninguna, ese producto no se carga.
+ */
+export function FotosAlta({ fotos, nombre, disabled, onFotos, compacto }: { fotos: FotoProducto[]; nombre: string; disabled: boolean; onFotos: (f: FotoProducto[]) => void; compacto?: boolean }) {
+  const [subiendo, setSubiendo] = useState(0);
+  const [error, setError] = useState('');
+  const elegir = async (files: File[]) => {
+    if (!files.length) return;
+    const lugar = MAX_FOTOS_PRODUCTO - fotos.length;
+    if (lugar <= 0) { setError(`Máximo ${MAX_FOTOS_PRODUCTO} fotos por producto.`); return; }
+    setError(''); setSubiendo(Math.min(files.length, lugar));
+    let nuevas = fotos;
+    for (const file of files.slice(0, lugar)) {
+      try { nuevas = [...nuevas, await subirFotoProducto(file, nombre)]; onFotos(nuevas); }
+      catch (e) { setError(e instanceof Error ? e.message : 'No se pudo subir la foto.'); }
+      setSubiendo((n) => Math.max(0, n - 1));
+    }
+  };
+  const falta = !fotos.length;
+  const tam = compacto ? 34 : 56;
+  return (
+    <div style={{ marginTop: compacto ? 0 : 6, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      {!compacto && <span style={{ fontWeight: 600 }}>Foto del producto:</span>}
+      {fotos.map((f, i) => <span key={f.url} style={{ position: 'relative', display: 'inline-block' }}>
+        {f.vista
+          ? <img src={f.vista} alt={`Foto ${i + 1}`} style={{ width: tam, height: tam, objectFit: 'cover', borderRadius: 6, border: '1px solid rgba(255,255,255,0.25)' }} />
+          : <span style={{ display: 'inline-flex', width: tam, height: tam, alignItems: 'center', justifyContent: 'center', borderRadius: 6, border: '1px solid rgba(255,255,255,0.25)' }}>🖼️</span>}
+        <button aria-label={`Quitar foto ${i + 1}`} disabled={disabled || subiendo > 0} onClick={() => onFotos(fotos.filter((_, j) => j !== i))}
+          style={{ position: 'absolute', top: -6, right: -6, width: 18, height: 18, borderRadius: 9, border: 'none', background: ROJO, color: 'white', fontSize: 11, lineHeight: '18px', padding: 0, cursor: 'pointer' }}>✕</button>
+      </span>)}
+      {fotos.length < MAX_FOTOS_PRODUCTO && <label style={{ ...botonChico, cursor: disabled || subiendo ? 'not-allowed' : 'pointer', opacity: disabled ? 0.5 : 1,
+        borderColor: falta ? NARANJA : undefined, padding: compacto ? '1px 8px' : '6px 12px', fontSize: compacto ? '0.8rem' : '0.86rem' }}>
+        📷 {subiendo ? 'Subiendo…' : fotos.length ? 'Agregar otra' : 'Agregar foto'}
+        <input type="file" accept="image/*" multiple hidden disabled={disabled || subiendo > 0}
+          onChange={(ev) => { const fs = [...(ev.target.files ?? [])]; ev.target.value = ''; void elegir(fs); }} />
+      </label>}
+      {falta && !subiendo && <span style={{ color: NARANJA, fontSize: '0.8rem' }}>{compacto ? 'falta la foto' : '⛔ Obligatoria: sin foto este producto no se crea.'}</span>}
+      {!falta && !compacto && <span style={{ color: VERDE, fontSize: '0.8rem' }}>✓ {fotos.length} foto(s): se suben a Shopify al crear el producto.</span>}
+      {error && <span style={{ color: ROJO, fontSize: '0.8rem' }}>{error}</span>}
     </div>
   );
 }

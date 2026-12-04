@@ -1742,7 +1742,7 @@ export function downloadUpdateCSV(result: SyncResult, config: SyncConfig) {
 // Versión estructurada de la matriz (misma lógica que el CSV) para poder crear
 // los productos directo por la API además de exportarlos.
 export interface MatrixVariant { sku: string; barcode?: string; optionName: string; optionValue: string; price: number; cost: number; qty: number; }
-export interface MatrixProduct { sizeConversion?: SizeConversion; handle: string; title: string; vendor: string; productType: string; tags: string[]; weightGrams: number; hasSizes: boolean; variants: MatrixVariant[]; }
+export interface MatrixProduct { sizeConversion?: SizeConversion; /** Código del archivo (para las fotos del alta). */ coditm?: string; handle: string; title: string; vendor: string; productType: string; tags: string[]; weightGrams: number; hasSizes: boolean; variants: MatrixVariant[]; }
 
 const CONVERSE_TABLE_TAG: Record<number, string> = {
   1: 'TABLA DE TALLE CONVERSE 1',
@@ -1927,7 +1927,7 @@ export function buildMatrixProducts(result: SyncResult, config: SyncConfig, tabl
       tags.push(CONVERSE_TABLE_TAG[converseKind]);
     }
     if ((config.reebokCalzado || config.kappaCalzado || config.brand === 'crocs') && prod.tablaTalle) tags.push(prod.tablaTalle);
-    out.push({ sizeConversion: (config.reebokCalzado || config.kappaCalzado || config.brand === 'crocs') ? prod.sizeConversion : undefined, handle, title: displayTitle, vendor, productType, tags, weightGrams: calcWeightGrams(config.brand, prod.artType), hasSizes, variants });
+    out.push({ sizeConversion: (config.reebokCalzado || config.kappaCalzado || config.brand === 'crocs') ? prod.sizeConversion : undefined, coditm: prod.coditm, handle, title: displayTitle, vendor, productType, tags, weightGrams: calcWeightGrams(config.brand, prod.artType), hasSizes, variants });
   }
   return out;
 }

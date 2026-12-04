@@ -4,7 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { parseReebok, REEBOK_LOCATION } from '../reebokLogic';
 import { buildMatrixProducts, processFiles, downloadMatrixCSV } from '../syncLogic';
 import { planStockWrite } from '../writeStock';
-import { createProducts } from '../createProducts';
+import { createProducts } from './fotosPruebaSync';
 const { graphql, download } = vi.hoisted(() => ({ graphql: vi.fn(), download: vi.fn() }));
 vi.mock('../shopify', () => ({ shopifyGraphQL: graphql, mismaSucursal: (a: string, b: string) => a === b }));
 vi.mock('../csv', async original => ({ ...await original<typeof import('../csv')>(), triggerDownload: download }));

@@ -8,6 +8,7 @@
 
 import { shopifyGraphQL, mismaSucursal } from './shopify';
 import { STOCK_LOCATION, buildMatrixProducts } from './syncLogic';
+import { archivosDeFotos } from './fotosProducto';
 import type { SyncResult, SyncConfig, MatrixProduct } from './syncLogic';
 
 const LOCATIONS_QUERY = `query { locations(first: 50) { edges { node { id name } } } }`;
@@ -59,7 +60,7 @@ async function getLocationId(name: string): Promise<string | null> {
   return loc ? loc.node.id : null;
 }
 
-function buildProductSetInput(p: MatrixProduct, locationId: string | null): any {
+function buildProductSetInput(p: MatrixProduct, locationId: string | null, fotos: string[] = []): any {
   const variants = p.variants.map((v) => {
     const variant: any = {
       price: String(v.price),
@@ -96,6 +97,8 @@ function buildProductSetInput(p: MatrixProduct, locationId: string | null): any 
   if (p.productType) input.productType = p.productType;
   if (p.tags && p.tags.length) input.tags = p.tags;
   if (p.handle) input.handle = p.handle;
+  // Foto obligatoria (4-dic-2026, gax): las fotos subidas en la pantalla van con el producto.
+  if (fotos.length) input.files = archivosDeFotos(fotos, p.title);
 
   return input;
 }
@@ -111,12 +114,16 @@ export async function createProducts(
   soloEstos?: string[],
   limit?: number,
   onProgress?: (done: number, total: number) => void,
+  // Fotos por código (direcciones temporales de Shopify). Desde el 4-dic-2026 un producto sin foto no se crea.
+  fotos: Record<string, string[]> = {},
 ): Promise<CreateResult> {
   const elegidos = soloEstos && soloEstos.length ? new Set(soloEstos) : null;
   const base = elegidos
     ? { ...result, missingProducts: result.missingProducts.filter((p) => elegidos.has(p.coditm)) }
     : result;
   let products = buildMatrixProducts(base, config, tableSelections);
+  const sinFoto = products.filter((p) => !(fotos[p.coditm ?? '']?.length));
+  products = products.filter((p) => fotos[p.coditm ?? '']?.length);
   if (limit && limit > 0) products = products.slice(0, limit);
 
   const locId = await getLocationId(STOCK_LOCATION[config.brand]);
@@ -126,11 +133,12 @@ export async function createProducts(
   let created = 0;
   let failed = 0;
   const errors: string[] = [];
+  if (sinFoto.length && !limit) errors.push(`Sin foto, no se crearon: ${sinFoto.map((p) => p.title).join(', ')}.`);
 
   for (let i = 0; i < products.length; i++) {
     const p = products[i];
     try {
-      const data = await shopifyGraphQL<any>(PRODUCT_SET, { input: buildProductSetInput(p, locId) });
+      const data = await shopifyGraphQL<any>(PRODUCT_SET, { input: buildProductSetInput(p, locId, fotos[p.coditm ?? '']) });
       const ue = data?.productSet?.userErrors || [];
       if (ue.length) { failed++; errors.push(`${p.title}: ${ue.map((e: any) => e.message).join('; ')}`); }
       else {

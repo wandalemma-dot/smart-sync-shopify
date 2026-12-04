@@ -5,7 +5,8 @@ import {
   altaUllua, baseUllua, busquedaUllua, costoUllua, entregaDeDocumentoUllua, esCodigoCurva, etiquetaEsDeUllua, leerCurva,
   precioUllua, sinCurva, skuEsDeUllua, skuUllua, tituloUllua, ULLUA, type DocumentoUllua,
 } from '../ullua';
-import { accionesElegidas, planCargaFamily, type EstadoCarga, type ProductoCarga } from '../cargaFamily';
+import { planCargaFamily, type EstadoCarga, type ProductoCarga } from '../cargaFamily';
+import { accionesElegidas } from './fotosPrueba';
 import { agruparShopify, controlarEntregaFamily, type EntregaFamily } from '../controlFamily';
 import { filaPlanillaFamily } from '../avisoAdmin';
 import { nombreTarjetaFamily } from '../trelloFamily';

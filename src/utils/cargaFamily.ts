@@ -26,6 +26,7 @@ import {
 import { mismaSucursal } from './shopify';
 import { confirmarCantidades } from './confirmarStock';
 import { ordenarTalles } from './ordenTalles.js';
+import { archivosDeFotos, claveColorFoto, type FotoProducto } from './fotosProducto';
 
 export const SUCURSAL_FAMILY = 'FAMILYARG';
 export const VENDOR_FAMILY = 'Familyarg';
@@ -289,6 +290,11 @@ export interface AltaFamily {
   precioBase?: number;
   /** Reef (26-nov-2026): de dónde sale el precio sugerido («PVP de la lista»). */
   origenPrecio?: string;
+  /**
+   * Fotos del producto (4-dic-2026, gax: «que exija sí o sí agregar fotos»): direcciones temporales de Shopify
+   * (api/foto-producto.js). Sin ninguna, el producto nuevo no se crea.
+   */
+  fotos?: string[];
 }
 export interface LineaReposicion { talle: string; inventoryItemId: string; actual: number | null; suma: number }
 /**
@@ -668,8 +674,26 @@ export function planCargaFamily(r: ResultadoFamily, estado: EstadoCarga, cargas:
   return { entregaId: e.id, locationId: estado.locationId, posId: estado.posId, items, avisos, sucursal: m.sucursal };
 }
 
-/** Elección de la usuaria por artículo: qué opción y, si se crea, con qué título. */
-export type EleccionesCarga = Record<string, { clave: string; titulo?: string; precio?: number }>;
+/**
+ * Elección de la usuaria por artículo: qué opción y, si se crea, con qué título y precio. `fotos`: las del producto
+ * nuevo; `fotosColor`: Target por colores, las de cada color nuevo (por claveColorFoto).
+ */
+export type EleccionesCarga = Record<string, { clave: string; titulo?: string; precio?: number; fotos?: FotoProducto[]; fotosColor?: Record<string, FotoProducto[]> }>;
+
+const urlsFotos = (xs?: FotoProducto[]) => (xs ?? []).map((f) => f.url).filter(Boolean);
+
+/**
+ * Qué productos nuevos del artículo todavía no tienen foto, con la opción elegida (4-dic-2026). `null` = el producto
+ * (un solo producto nuevo); un texto = ese color (Target). Vacío = no falta ninguna (o no se crea nada).
+ */
+export function fotosFaltantes(it: ItemCarga, eleccion?: EleccionesCarga[string]): (string | null)[] {
+  const op = it.opciones.find((o) => o.clave === (eleccion?.clave ?? it.opciones[0]?.clave));
+  if (!op?.accion || op.bloqueo) return [];
+  if (op.partes?.length) {
+    return op.partes.filter((pt) => pt.accion.tipo === 'alta' && !urlsFotos(eleccion?.fotosColor?.[claveColorFoto(pt.color)]).length).map((pt) => pt.color);
+  }
+  return op.accion.tipo === 'alta' && !urlsFotos(eleccion?.fotos).length ? [null] : [];
+}
 
 /** Lo que se va a hacer, con las elecciones aplicadas (solo opciones sin bloqueo). */
 export function accionesElegidas(plan: PlanCarga, elecciones: EleccionesCarga): { codigo: string; firma: string; accion: AltaFamily | ReposicionFamily; color?: string }[] {
@@ -685,7 +709,12 @@ export function accionesElegidas(plan: PlanCarga, elecciones: EleccionesCarga): 
       const partes: typeof out = [];
       for (const pt of op.partes) {
         let a = pt.accion;
-        if (a.tipo === 'alta') a = { ...a, titulo: base ? `${base} ${pt.color}` : a.titulo };
+        if (a.tipo === 'alta') {
+          // Sin foto ese color nuevo no se crea, y como van juntos, no se carga ninguno.
+          const fotos = urlsFotos(elecciones[it.codigo]?.fotosColor?.[claveColorFoto(pt.color)]);
+          if (!fotos.length) { partes.length = 0; break; }
+          a = { ...a, titulo: base ? `${base} ${pt.color}` : a.titulo, fotos };
+        }
         else if (a.ajuste) {
           const precio = precioAEscribir(a.ajuste);
           if (Number.isNaN(precio)) { partes.length = 0; break; }
@@ -708,7 +737,10 @@ export function accionesElegidas(plan: PlanCarga, elecciones: EleccionesCarga): 
       // Ullua: el precio escrito en la vista previa (entero y mayor a cero) reemplaza al sugerido.
       const precio = elecciones[it.codigo]?.precio;
       const elegido = accion.precioEditable && precio !== undefined && Number.isFinite(precio) && precio > 0 ? Math.round(precio) : accion.precio;
-      accion = { ...accion, titulo: titulo || accion.titulo, precio: elegido };
+      // Sin foto, un producto nuevo no se crea (4-dic-2026, gax).
+      const fotos = urlsFotos(elecciones[it.codigo]?.fotos);
+      if (!fotos.length) continue;
+      accion = { ...accion, titulo: titulo || accion.titulo, precio: elegido, fotos };
     }
     out.push({ codigo: it.codigo, firma: it.firma, accion });
   }
@@ -815,6 +847,7 @@ export function noSeEjecuto(e: unknown): boolean {
 const motivo = (e: unknown) => (e instanceof Error ? e.message : 'error').slice(0, 200);
 
 async function crearAlta(codigo: string, a: AltaFamily, plan: PlanCarga, deps: DepsCarga, permitidos?: ReadonlySet<string>): Promise<Paso> {
+  if (!a.fotos?.length) return { estado: 'error', mensaje: `«${a.titulo}» no tiene foto: un producto nuevo no se crea sin foto. Agregale una y cargalo de nuevo.` };
   // Revisión fresca: si mientras tanto alguien lo creó con este código, no se duplica. Target por colores: los
   // productos de los otros colores (los que ya estaban y los recién creados) sí pueden estar.
   try {
@@ -844,6 +877,7 @@ async function crearAlta(codigo: string, a: AltaFamily, plan: PlanCarga, deps: D
       ...(v.barcode ? { barcode: v.barcode } : {}),
       inventoryQuantities: [{ locationId: plan.locationId, name: 'available', quantity: v.cantidad }],
     })),
+    files: archivosDeFotos(a.fotos, a.titulo),
   };
   const unidades = a.variantes.reduce((s, v) => s + v.cantidad, 0);
   const verT = (t: string) => (t === 'Default Title' ? 'TU' : t);
@@ -876,7 +910,7 @@ async function crearAlta(codigo: string, a: AltaFamily, plan: PlanCarga, deps: D
       if (!Array.isArray(me) || me.length) tabla = ` No pude guardar la tabla ${a.tabla.nombre} en «Size Conversion»: completala a mano (no lo vuelvas a crear).`;
     } catch { tabla = ` No pude guardar la tabla ${a.tabla.nombre} en «Size Conversion»: completala a mano (no lo vuelvas a crear).`; }
   }
-  return { estado: 'cargada', productoId: pid, titulo: a.titulo, unidades, talles, sumados: a.variantes.map((v) => ({ talle: verT(v.talle), antes: null, suma: v.cantidad, nuevo: true })), extra: `${publicado}${tabla}`.trim(), mensaje: `Creado «${a.titulo}» con ${unidades} u. en ${plan.sucursal ?? SUCURSAL_FAMILY} (${a.variantes.map((v) => `${verT(v.talle)}:${v.cantidad}`).join(' ')}).${publicado}${tabla}` };
+  return { estado: 'cargada', productoId: pid, titulo: a.titulo, unidades, talles, sumados: a.variantes.map((v) => ({ talle: verT(v.talle), antes: null, suma: v.cantidad, nuevo: true })), extra: `${publicado}${tabla}`.trim(), mensaje: `Creado «${a.titulo}» con ${unidades} u. en ${plan.sucursal ?? SUCURSAL_FAMILY} (${a.variantes.map((v) => `${verT(v.talle)}:${v.cantidad}`).join(' ')}) y ${a.fotos.length} foto(s).${publicado}${tabla}` };
 }
 
 async function sumarStock(codigo: string, rep: ReposicionFamily, plan: PlanCarga, deps: DepsCarga): Promise<Paso> {
