@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { COOKIE, makeSession } from './access.js';
-import { codigosEsperados, leerRemito, normalizarEntrega, normalizarFactura, normalizarReef, normalizarRemito, normalizarUllua, validarFotos } from './remito.js';
+import { codigosEsperados, leerRemito, normalizarEntrega, normalizarFactura, normalizarReef, normalizarRemito, normalizarServant, normalizarUllua, validarFotos } from './remito.js';
 import handler from '../api/leer-remito.js';
 
 const foto = { media: 'image/jpeg', datos: 'QUJD' };
@@ -94,6 +94,20 @@ describe('lectura de la foto del remito', () => {
       renglones: [{ codigo: '27112279', descripcion: 'SHAKA GREEN/WHITE - 045', cantidad: 12, talles: '040 041 042 043 044 045' }] });
     expect(normalizarReef({ fecha: '25/11/2026', renglones: [{ codigo: '1', cantidad: -1 }, { codigo: '' }] }))
       .toMatchObject({ fecha: '', renglones: [{ codigo: '1', cantidad: 0, talles: '' }] });
+  });
+
+  it('Servant (4-dic-2026): remito a mano, solo código, modelo y cantidad', async () => {
+    const { create, cliente: c } = cliente(json({
+      numero: '00002-00000009', fecha: '2026-12-03', dudas: [],
+      renglones: [{ codigo: 'SV0200', descripcion: 'BONES BLACK WHITE', cantidad: 3 }, { codigo: 'SV 0701', descripcion: 'NACK WHITE', cantidad: 1 }],
+    }));
+    const r = await leerRemito({ fotos: [foto], cliente: c, tipo: 'servant' });
+    const pedido = create.mock.calls[0][0];
+    expect(pedido.output_config.format.schema.properties.renglones.items.required).toEqual(['codigo', 'descripcion', 'cantidad']);
+    expect(pedido.messages[0].content.at(-1).text).toMatch(/HINDISTRI/);
+    expect(r).toEqual({ numero: '00002-00000009', fecha: '2026-12-03', dudas: [], origen: 'foto',
+      renglones: [{ codigo: 'SV0200', descripcion: 'BONES BLACK WHITE', cantidad: 3 }, { codigo: 'SV0701', descripcion: 'NACK WHITE', cantidad: 1 }] });
+    expect(normalizarServant({ renglones: [{ codigo: 'SV1', cantidad: -2 }, { codigo: '' }] })).toMatchObject({ fecha: '', renglones: [{ codigo: 'SV1', cantidad: 0 }] });
   });
 
   it('rechaza fotos inválidas, demasiadas y respuestas sin artículos', async () => {

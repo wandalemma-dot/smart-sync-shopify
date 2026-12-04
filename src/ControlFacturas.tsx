@@ -42,9 +42,9 @@ import {
   anotarEnPlanilla, comentarEnTrello, corregirEnPlanilla, moverEnTrello, probarPlanilla,
 } from './utils/entregasUi';
 
-type Prov = 'distrinando' | 'id' | 'family' | 'target' | 'ullua' | 'reef';
+type Prov = 'distrinando' | 'id' | 'family' | 'target' | 'ullua' | 'reef' | 'servant';
 /** Marketplaces con su propia pantalla (ControlFamily): sin nota de pedido ni Trello de pendientes. */
-const esMarket = (p: Prov): p is 'family' | 'ullua' | 'reef' => p === 'family' || p === 'ullua' || p === 'reef';
+const esMarket = (p: Prov): p is 'family' | 'ullua' | 'reef' | 'servant' => p === 'family' || p === 'ullua' || p === 'reef' || p === 'servant';
 type PedidoGuardado = Pedido & { nroProveedor?: string; origen?: string; enlace?: string };
 type RecepcionGuardada = Recepcion & { nota?: string; actualizado?: string };
 interface Datos {
@@ -82,6 +82,7 @@ const PROVS: { id: Prov; nombre: string }[] = [
   { id: 'family', nombre: 'Family (sin factura)' },
   { id: 'ullua', nombre: 'Ullua (Thrasher, Spitfire, DTS)' },
   { id: 'reef', nombre: 'Reef (New Arrecife)' },
+  { id: 'servant', nombre: 'Servant (Hindistri)' },
 ];
 type Vista = 'entregas' | 'pedidos' | 'deposito' | 'reportes';
 interface AdjuntoTrello { id: string; nombre: string; fecha?: string }

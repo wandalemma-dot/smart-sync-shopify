@@ -16,10 +16,15 @@
 // REEF (26-nov-2026, gax): igual que Ullua (un solo papel: el remito de New Arrecife,
 // sin precios). El precio y la curva salen de la lista de precios de Reef, que se
 // sube una vez acá y queda guardada (utils/reef.ts).
+// SERVANT (4-dic-2026, gax): un solo papel (remito de Hindistri a mano, sin talles ni precios).
+// El empleado escribe los talles que entraron en «👟 Talles que entraron» (TallesServant.tsx);
+// sin talles no se carga. Stock en «HINDISTRI S.R.L (SERVANT)» (utils/servant.ts).
 // ============================================================================
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { costoUllua, entregaDeDocumentoUllua, ULLUA, type DocumentoUllua } from './utils/ullua';
 import { entregaDeRemitoReef, leerListaReef, marketplaceReef, remitoReefDeExcel, type ListaReef, type RemitoReef } from './utils/reef';
+import { entregaDeRemitoServant, SERVANT, sinTalles, type RemitoServant } from './utils/servant';
+import { TallesServant } from './TallesServant';
 import * as XLSX from 'xlsx';
 import { Archivo, Copiar, Parte } from './EntregasPartes';
 import { PanelCarga } from './PanelCarga';
@@ -45,7 +50,7 @@ import { listaFinalizado } from './utils/listasTrello';
 import { descripcionTarjetaFamily, nombreTarjetaFamily, papel } from './utils/trelloFamily';
 
 /** Lo que cambia entre Family, Ullua y Reef. unPapel: la entrega es un solo papel (remito o factura), sin planilla aparte. */
-type ProvMarket = 'family' | 'ullua' | 'reef';
+type ProvMarket = 'family' | 'ullua' | 'reef' | 'servant';
 interface Config { prov: ProvMarket; m: Marketplace; opciones: OpcionesControl; planilla: string; unPapel: boolean; reef: boolean }
 const REEF_SIN_LISTA = marketplaceReef(null);
 const CONFIG: Record<ProvMarket, Config> = {
@@ -57,6 +62,10 @@ const CONFIG: Record<ProvMarket, Config> = {
   reef: {
     prov: 'reef', m: REEF_SIN_LISTA, planilla: 'REEF', unPapel: true, reef: true,
     opciones: { nombre: 'Reef', mayor: 'PMV', sinRemito: true, costoEsperado: REEF_SIN_LISTA.costoEsperado },
+  },
+  servant: {
+    prov: 'servant', m: SERVANT, planilla: 'SERVANT', unPapel: true, reef: false,
+    opciones: { nombre: 'Servant', mayor: 'lista', sinRemito: true, costoEsperado: SERVANT.costoEsperado },
   },
 };
 
@@ -94,6 +103,13 @@ async function leerRemitoReef(files: File[], lista: ListaReef | null, aFotos?: (
   }
   const doc = await leerFotos<RemitoReef>(aFotos ? await aFotos(files) : files, 'reef');
   const { entrega, avisos } = entregaDeRemitoReef(doc, lista, hoy());
+  return { ...entrega, origen: 'foto', avisos };
+}
+
+/** Servant: el remito a mano (fotos, o PDF pasado a fotos) leído con IA. Sin talles: los escribe el empleado. */
+async function leerRemitoServant(files: File[], aFotos?: (f: File[]) => Promise<File[]>): Promise<Leida> {
+  const doc = await leerFotos<RemitoServant>(aFotos ? await aFotos(files) : files, 'servant');
+  const { entrega, avisos } = entregaDeRemitoServant(doc, hoy());
   return { ...entrega, origen: 'foto', avisos };
 }
 
@@ -224,9 +240,10 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
     if (!planilla.length) return;
     let leida: Leida;
     if (cfg.unPapel) {
-      setOcupado(cfg.reef ? (planilla.some(esExcel) ? 'Leyendo el remito…' : 'Leyendo el remito… (puede tardar un minuto)') : 'Leyendo el remito o la factura… (puede tardar un minuto)');
-      try { leida = cfg.reef ? await leerRemitoReef(planilla, lista, aFotos) : await leerDocumentoUllua(planilla, aFotos); }
-      catch (e) { setAvisos([`No pude leer ${cfg.reef ? 'el remito' : 'el remito o la factura'}: ${mensaje(e)} Podés escribirlo a mano.`]); setOcupado(''); return; }
+      const servant = cfg.prov === 'servant';
+      setOcupado(cfg.reef && planilla.some(esExcel) ? 'Leyendo el remito…' : cfg.reef || servant ? 'Leyendo el remito… (puede tardar un minuto)' : 'Leyendo el remito o la factura… (puede tardar un minuto)');
+      try { leida = servant ? await leerRemitoServant(planilla, aFotos) : cfg.reef ? await leerRemitoReef(planilla, lista, aFotos) : await leerDocumentoUllua(planilla, aFotos); }
+      catch (e) { setAvisos([`No pude leer ${cfg.reef || servant ? 'el remito' : 'el remito o la factura'}: ${mensaje(e)} Podés escribirlo a mano.`]); setOcupado(''); return; }
       setOcupado('');
       try { await guardarNueva(leida, [], [], planilla); } catch (e) { setAvisos([mensaje(e)]); return; }
       setPlanilla([]);
@@ -417,7 +434,7 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
         </div>}
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
           {cfg.unPapel
-            ? <Archivo etiqueta={cfg.reef ? '🧾 Remito (Excel, foto o PDF)' : '🧾 Remito o factura (foto o PDF)'} accept={cfg.reef ? '.xlsx,.xls,image/*,.pdf' : 'image/*,.pdf'} multiple disabled={!!ocupado} onArchivos={(f) => { setPlanilla(f); setAMano(null); }} />
+            ? <Archivo etiqueta={cfg.reef ? '🧾 Remito (Excel, foto o PDF)' : cfg.prov === 'servant' ? '🧾 Remito (foto o PDF)' : '🧾 Remito o factura (foto o PDF)'} accept={cfg.reef ? '.xlsx,.xls,image/*,.pdf' : 'image/*,.pdf'} multiple disabled={!!ocupado} onArchivos={(f) => { setPlanilla(f); setAMano(null); }} />
             : <Archivo etiqueta="1 · 📄 Planilla de entrega (Excel o foto)" accept=".xlsx,.xls,image/*" multiple disabled={!!ocupado} onArchivos={(f) => { setPlanilla(f); setAMano(null); }} />}
           <span style={{ fontSize: '0.82rem', opacity: planilla.length ? 1 : 0.5 }}>{planilla.length ? `✔ ${planilla.length === 1 ? planilla[0].name : `${planilla.length} ${planilla.some(esExcel) ? 'archivos' : 'fotos'}`}` : 'sin elegir'}</span>
           {!cfg.unPapel && <>
@@ -428,9 +445,11 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
             disabled={!planilla.length || !!ocupado} onClick={controlar}>Controlar</button>
           <button style={enlace} onClick={() => { setAMano(aMano === null ? 'Fecha \n' : null); setPlanilla([]); }}>{aMano === null ? `o escribir ${cfg.unPapel ? 'la entrega' : 'la planilla'} a mano` : 'cancelar'}</button>
         </div>
-        {aMano !== null && <EditorTexto texto={aMano} onTexto={setAMano} onGuardar={guardarAMano} onCancelar={() => setAMano(null)} ayuda={cfg.reef ? AYUDA_REEF : cfg.unPapel ? AYUDA_ULLUA : AYUDA_PLANILLA} etiqueta="💾 Guardar y controlar" />}
+        {aMano !== null && <EditorTexto texto={aMano} onTexto={setAMano} onGuardar={guardarAMano} onCancelar={() => setAMano(null)} ayuda={ayudaDe(cfg)} etiqueta="💾 Guardar y controlar" />}
         <p style={{ fontSize: '0.8rem', opacity: 0.75, margin: '8px 0 0' }}>
-          {cfg.reef
+          {cfg.prov === 'servant'
+            ? <>Subí la foto del remito de Hindistri (escrito a mano). Leo el código, el modelo y la cantidad de cada renglón; como no trae talles, después abrís la entrega y en «👟 Talles que entraron» escribís cuántos pares llegaron de cada talle (podés cambiar las cantidades, agregar o quitar artículos). Con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. Los nuevos se crean con SKU y código de barras como los lee el escáner (SV0200%41), costo = lista − 15% y venta terminada en 990 con 49% de margen (se puede cambiar). Los precios de lo que ya existe no los toco.</>
+            : cfg.reef
             ? <>Subí el remito de New Arrecife: el Excel (remito digital, lo más seguro) o, si no lo tenés, la foto o el PDF. No trae precios: el PMV, el PVP y la curva salen de la lista de precios. Los talles salen de la curva × la cantidad de curvas que llegaron; los de EE.UU. (parte del calzado y las ojotas) se escriben a mano. Costo = PMV − 15% (contrato); los nuevos se crean con el PVP de la lista (se puede cambiar). Con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. Los precios de lo que ya existe no los toco.</>
             : cfg.unPapel
             ? <>Subí la foto del remito (los precios traen IVA: los divido por 1,21) o de la factura (sin IVA). El precio de cada renglón es el de la curva: lo divido por las unidades de la curva (S1 M2 L3 XL2 = 8; mujer S2 M2 L2 XL2). Costo = precio c/u sin IVA − 15%; los nuevos se crean con el precio c/u × 2 (se puede cambiar). Te digo cuáles son nuevos y cuáles reposición, y con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. Los precios de lo que ya existe no los toco.</>
@@ -486,6 +505,9 @@ const AYUDA_ULLUA = <>Una línea por artículo: código, talle/cantidad (en unid
   <code>Fecha 18/11/2026</code><br /><code>580580C S/1 M/2 L/3 XL/2 $50000 SP Hoodie OG Classic Melange</code><br />Sin talles: <code>251451 6 $9000 Medias Thrasher</code></>;
 const AYUDA_REEF = <>Una línea por artículo: código, talle/cantidad (talle argentino, en unidades), el PMV y el PVP (con $) y la descripción. Ej.:<br />
   <code>Fecha 25/11/2026</code><br /><code>27112280 40/1 41/2 42/3 43/3 44/2 45/1 $49995 $99990 SHAKA BLACK/WHITE</code><br />Dobles con guion: <code>39-40/2</code>. Talle único: <code>272219086 3 $19995 $39990 Riñonera Austin Negro</code></>;
+const AYUDA_SERVANT = <>Una línea por artículo: código, talle/cantidad (pares), el precio de lista de la nota de pedido (con $, solo para los nuevos) y el modelo. Ej.:<br />
+  <code>Fecha 03/12/2026</code><br /><code>SV0200 39/1 40/1 41/1 $64200 Bones Black White</code><br />Más cómodo: guardala sin talles (<code>SV0200 3 Bones Black White</code>) y escribilos en «👟 Talles que entraron».</>;
+const ayudaDe = (cfg: Config) => (cfg.prov === 'servant' ? AYUDA_SERVANT : cfg.reef ? AYUDA_REEF : cfg.unPapel ? AYUDA_ULLUA : AYUDA_PLANILLA);
 const AYUDA_REMITO = <>Una línea por artículo: código y cantidad. Ej.: <code>SHBSPEC 20</code>. Si trae talles: <code>SHBSPEC S/2 M/4</code>. Arriba podés poner <code>Remito 0001-00002715</code>.</>;
 
 function EditorTexto({ texto, onTexto, onGuardar, onCancelar, ayuda, etiqueta, errores = [], dudas = [], extra }: {
@@ -534,7 +556,10 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConf
   const e = r.entrega;
   const ingreso = fechaIngreso(e, r.remito);
   const s = SEMAFORO[r.semaforo];
-  const [editando, setEditando] = useState<'remito' | 'planilla' | null>(null);
+  const servant = cfg.prov === 'servant';
+  const faltanTalles = servant ? sinTalles(e) : [];
+  const [editando, setEditando] = useState<'remito' | 'planilla' | 'talles' | null>(null);
+  const [avisosTalles, setAvisosTalles] = useState<string[]>([]);
   const [texto, setTexto] = useState('');
   const [errores, setErrores] = useState<string[]>([]);
   const abrir = (que: 'remito' | 'planilla') => {
@@ -552,7 +577,12 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConf
     const { fecha, renglones, errores: errs } = leerTextoEntregaFamily(texto);
     if (errs.length) { setErrores(errs); return; }
     if (!renglones.length) { setErrores(['Escribí al menos un artículo.']); return; }
-    if (await onGuardarEntrega({ ...e, fecha: fecha || e.fecha, renglones, origen: 'manual', dudas: [] })) setEditando(null);
+    // Servant: lo que decía el remito se conserva aunque se corrija el texto.
+    const conRemito = renglones.map((x) => {
+      const antes = e.renglones.find((y) => y.codigo === x.codigo)?.cantidadRemito;
+      return antes !== undefined ? { ...x, cantidadRemito: antes } : x;
+    });
+    if (await onGuardarEntrega({ ...e, fecha: fecha || e.fecha, renglones: conRemito, origen: 'manual', dudas: [] })) setEditando(null);
   }
   const unidadesRemito = r.remito?.renglones.reduce((t, x) => t + x.cantidad, 0) ?? 0;
   const enShopify = estadoShopifyEntrega(r.filas.map((f) => f.codigo), cargas);
@@ -568,6 +598,7 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConf
       `✔ Ya cargado en Shopify: ${r.filas.filter((f) => cargas[f.codigo]?.estado === 'cargada').map((f) => f.codigo).join(', ')}.`,
       ...(pendientes.length ? [`⏳ Falta cargar: ${pendientes.join(', ')}. Cuando llegue, tocá «⬆️ Cargar en Shopify».`] : [])]
     : r.motivos;
+  if (faltanTalles.length && !enShopify.completa) motivos.unshift(`👟 Faltan los talles de ${faltanTalles.join(', ')}: escribí cuántos pares entraron de cada talle en «👟 Talles que entraron». Sin talles no se cargan.`);
   return (
     <div style={{ border: `1px solid ${color}${enShopify.completa ? '66' : '99'}`, borderRadius: 10, padding: '10px 12px', marginBottom: 12, background: `${color}${enShopify.completa ? '0d' : '14'}` }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', cursor: 'pointer' }} onClick={onAbrir}>
@@ -583,9 +614,13 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConf
         <Parte ok titulo={cfg.unPapel ? 'Artículos' : 'Planilla'} detalle={`${r.filas.length} artículos${e.origen === 'foto' ? ' (de la foto)' : e.origen === 'manual' ? ' (escrita a mano)' : ''}`}>
           <button style={botonChico} onClick={() => abrir('planilla')}>✏️ Ver o corregir</button>
         </Parte>
+        {servant && <Parte ok={!faltanTalles.length} titulo="Talles" detalle={faltanTalles.length ? `faltan en ${faltanTalles.length} de ${e.renglones.length}` : 'escritos'}>
+          <button style={{ ...botonChico, ...(faltanTalles.length ? { background: '#f59e0b', border: '1px solid #f59e0b', color: '#111' } : {}) }} disabled={ocupado}
+            onClick={() => { setAvisosTalles([]); setEditando(editando === 'talles' ? null : 'talles'); }}>👟 Talles que entraron</button>
+        </Parte>}
         {cfg.unPapel
           ? <Parte ok={!!e.documento} titulo={e.documento?.tipo === 'factura' ? 'Factura' : 'Remito'}
-            detalle={e.documento ? `${e.documento.numero || 'sin número'}${e.documento.total ? ` · ${fmt(e.documento.total)}` : ''}${cfg.reef ? '' : e.documento.tipo === 'remito' ? ' (con IVA)' : ' (sin IVA)'}${e.documento.tipo === 'factura' && e.documento.remito ? ` · remito ${e.documento.remito}` : ''}` : 'escrita a mano'}>
+            detalle={e.documento ? `${e.documento.numero || 'sin número'}${e.documento.total ? ` · ${fmt(e.documento.total)}` : ''}${cfg.reef || servant ? '' : e.documento.tipo === 'remito' ? ' (con IVA)' : ' (sin IVA)'}${e.documento.tipo === 'factura' && e.documento.remito ? ` · remito ${e.documento.remito}` : ''}` : 'escrita a mano'}>
             {null}
           </Parte>
           : <Parte ok={!!r.remito} titulo="Remito" detalle={r.remito ? `${r.remito.numero || ''} · ${unidadesRemito} u.${r.remito.origen === 'foto' ? ' (de la foto)' : ''}` : 'falta'}>
@@ -610,12 +645,17 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConf
         </div>)}
       </div>}
       {plan && <PanelCarga plan={plan} ocupado={ocupado} onConfirmar={onConfirmar} onCancelar={onCancelarCarga} sucursal={cfg.m.sucursal}
-        explicacion={cfg.reef
+        explicacion={servant
+          ? 'Los nuevos se crean activos y solo en Point of Sale, con SKU y código de barras como los lee el escáner (SV0200%41), el costo lista − 15% y la venta terminada en 990 con 49% de margen (la podés cambiar). La reposición se SUMA a lo que hay. Los precios de lo que ya existe no se tocan.'
+          : cfg.reef
           ? 'Los nuevos se crean activos y solo en Point of Sale (las fotos se agregan a mano), con el PVP de la lista (lo podés cambiar) y el costo PMV − 15%. La reposición se SUMA a lo que hay. Los precios de lo que ya existe no se tocan.'
           : cfg.unPapel
           ? 'Los nuevos se crean activos y solo en Point of Sale (las fotos se agregan a mano), con el precio c/u sin IVA × 2 al 999 (lo podés cambiar) y el costo c/u sin IVA − 15%. La reposición se SUMA a lo que hay. Los precios de lo que ya existe no se tocan.'
           : 'Los nuevos se crean activos y solo en Point of Sale (las fotos se agregan a mano), con el precio público de la planilla y el costo por mayor − 15%. La reposición se SUMA a lo que hay. Los precios de lo que ya existe no se tocan.'} />}
 
+      {editando === 'talles' && <TallesServant entrega={e} ocupado={ocupado} onCancelar={() => setEditando(null)}
+        onGuardar={async (nueva, av) => { const ok = await onGuardarEntrega(nueva); if (ok) { setEditando(null); setAvisosTalles(['Talles guardados.', ...av]); } return ok; }} />}
+      {avisosTalles.length > 0 && editando !== 'talles' && <div style={{ marginTop: 8, fontSize: '0.84rem', color: '#fbbf24' }}>{avisosTalles.map((a, i) => <div key={i}>• {a}</div>)}</div>}
       {editando === 'remito' && <EditorTexto texto={texto} onTexto={setTexto} onGuardar={guardarRemito} onCancelar={() => setEditando(null)}
         ayuda={AYUDA_REMITO} etiqueta="💾 Guardar remito" errores={errores} dudas={r.remito?.dudas ?? []}
         extra={r.remito && <>
@@ -623,7 +663,7 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConf
           <button style={{ ...botonChico, color: '#f87171' }} onClick={onBorrarRemito}>Borrar remito</button>
         </>} />}
       {editando === 'planilla' && <EditorTexto texto={texto} onTexto={setTexto} onGuardar={guardarPlanilla} onCancelar={() => setEditando(null)}
-        ayuda={cfg.reef ? AYUDA_REEF : cfg.unPapel ? AYUDA_ULLUA : AYUDA_PLANILLA} etiqueta={cfg.unPapel ? '💾 Guardar' : '💾 Guardar planilla'} errores={errores} dudas={e.dudas ?? []} />}
+        ayuda={ayudaDe(cfg)} etiqueta={cfg.unPapel ? '💾 Guardar' : '💾 Guardar planilla'} errores={errores} dudas={e.dudas ?? []} />}
 
       {motivos.length > 0 && <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: '0.84rem' }}>{motivos.map((m, i) => <li key={i}>{m}</li>)}</ul>}
       {!abierta && <button style={{ ...enlace, marginTop: 6 }} onClick={onAbrir}>Ver el detalle artículo por artículo</button>}
@@ -633,7 +673,7 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConf
           <div style={{ overflowX: 'auto' }}>
             <table style={{ borderCollapse: 'collapse', fontSize: '0.8rem', width: '100%' }}>
               <thead><tr><th style={th}>Código</th><th style={th}>Descripción</th><th style={th}>Tipo</th><th style={th}>{cfg.unPapel ? 'Unidades' : 'Planilla'}</th>{!cfg.unPapel && <th style={th}>Remito</th>}
-                <th style={th}>{cfg.reef ? 'PMV' : cfg.unPapel ? 'c/u sin IVA' : 'Por mayor'}</th><th style={th}>{cfg.unPapel ? 'Costo (−15%)' : 'Público'}</th><th style={th}>En Shopify</th><th style={th}>Estado</th></tr></thead>
+                <th style={th}>{cfg.reef ? 'PMV' : servant ? 'Lista' : cfg.unPapel ? 'c/u sin IVA' : 'Por mayor'}</th><th style={th}>{cfg.unPapel ? 'Costo (−15%)' : 'Público'}</th><th style={th}>En Shopify</th><th style={th}>Estado</th></tr></thead>
               <tbody>{r.filas.map((f) => {
                 const [estado, color] = estadoFila(f, cfg.unPapel);
                 const talles = e.renglones.find((x) => x.codigo === f.codigo)?.talles ?? [];
