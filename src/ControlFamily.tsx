@@ -597,7 +597,7 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConf
     : cargados ? [...r.motivos.filter((m) => !/^(🆕|🔁)/.test(m)),
       `✔ Ya cargado en Shopify: ${r.filas.filter((f) => cargas[f.codigo]?.estado === 'cargada').map((f) => f.codigo).join(', ')}.`,
       ...(pendientes.length ? [`⏳ Falta cargar: ${pendientes.join(', ')}. Cuando llegue, tocá «⬆️ Cargar en Shopify».`] : [])]
-    : r.motivos;
+    : [...r.motivos];
   if (faltanTalles.length && !enShopify.completa) motivos.unshift(`👟 Faltan los talles de ${faltanTalles.join(', ')}: escribí cuántos pares entraron de cada talle en «👟 Talles que entraron». Sin talles no se cargan.`);
   return (
     <div style={{ border: `1px solid ${color}${enShopify.completa ? '66' : '99'}`, borderRadius: 10, padding: '10px 12px', marginBottom: 12, background: `${color}${enShopify.completa ? '0d' : '14'}` }}>
