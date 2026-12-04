@@ -6,7 +6,7 @@
 // remito y la factura de la entrega, para ver después qué se cargó y cuándo.
 // Los archivos se leen en el navegador; acá solo se valida y se guarda el JSON.
 // No toca Shopify: la carga la hace el navegador por /api/shopify, con confirmación.
-export const PROVEEDORES = ['distrinando', 'id', 'family', 'target', 'ullua', 'reef'];
+export const PROVEEDORES = ['distrinando', 'id', 'family', 'target', 'ullua', 'reef', 'servant'];
 // «entregas»: planillas de Family (marketplace, sin factura). El resto, factura + remito + nota.
 const TIPOS = ['pedidos', 'facturas', 'asignaciones', 'recepciones', 'remitos', 'entregas'];
 const RE_ID = /^[A-Za-z0-9_.-]{1,80}$/;
@@ -171,6 +171,7 @@ export function limpiarEntrega(e) {
       codigo: txt(r?.codigo, 80), descripcion: txt(r?.descripcion), precioMayor: num(r?.precioMayor || 0), precioPublico: num(r?.precioPublico || 0),
       cantidad: num(r?.cantidad || 0), talles: talles(r?.talles),
       ...(r?.totalImpreso !== undefined && r?.totalImpreso !== null ? { totalImpreso: num(r.totalImpreso) } : {}),
+      ...(r?.cantidadRemito !== undefined && r?.cantidadRemito !== null ? { cantidadRemito: num(r.cantidadRemito) } : {}),
     })),
     dudas: lista(e?.dudas || [], 50).map((d) => txt(d, 300)),
     shopify: limpiarConsulta(e?.shopify),
@@ -188,9 +189,9 @@ export function limpiarEntrega(e) {
 // ---------------------------------------------------------------------------
 // Family desde el 11-nov; iD (Converse/Le Coq, a Martínez) desde el 12-nov-2026.
 // Distrinando (Reebok, a Martínez) desde el 13-nov-2026.
-const CARGAN = ['family', 'id', 'distrinando', 'target', 'ullua', 'reef'];
+const CARGAN = ['family', 'id', 'distrinando', 'target', 'ullua', 'reef', 'servant'];
 /** Marketplaces: sin factura de por medio, cada entrega es «entregas» (planilla, remito o factura en papel). */
-const MARKETPLACES = ['family', 'ullua', 'reef'];
+const MARKETPLACES = ['family', 'ullua', 'reef', 'servant'];
 const RE_COD_CARGA = /^[A-Z0-9][A-Z0-9._/-]{1,79}$/;
 const ESTADOS_CARGA = ['cargada', 'parcial', 'dudosa'];
 const campoCarga = (body) => {

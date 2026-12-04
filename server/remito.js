@@ -248,6 +248,41 @@ Reglas:
 - No corrijas, no completes y no adivines. Si algo no se lee con seguridad, transcribí lo más probable y explicalo en «dudas» (código y qué no se lee).
 - Ignorá firmas y sellos; las marcas a mano anotalas en «dudas».`;
 
+// Servant (4-dic-2026, gax): remito de COMERCIALIZADORA HINDISTRI escrito A MANO. Solo CANT. y DESCRIPCION
+// («SV0200 BONES BLACK WHITE»), sin talles ni precios. Los talles los escribe el empleado en la app (servant.ts).
+const ESQUEMA_SERVANT = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['numero', 'fecha', 'renglones', 'dudas'],
+  properties: {
+    numero: { type: 'string', description: 'Número del remito tal como está impreso (por ejemplo 00002-00000009).' },
+    fecha: { type: 'string', description: 'Fecha del remito en formato AAAA-MM-DD, o vacío.' },
+    renglones: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['codigo', 'descripcion', 'cantidad'],
+        properties: {
+          codigo: { type: 'string', description: 'Código del artículo al principio de la descripción (SV0200).' },
+          descripcion: { type: 'string', description: 'El modelo y el color, sin el código (BONES BLACK WHITE).' },
+          cantidad: { type: 'number', description: 'La columna CANT. del renglón.' },
+        },
+      },
+    },
+    dudas: { type: 'array', items: { type: 'string' } },
+  },
+};
+
+const INSTRUCCIONES_SERVANT = `Transcribí este remito de COMERCIALIZADORA HINDISTRI (marca Servant), escrito a mano. Puede venir en varias fotos; la foto puede estar girada.
+Columnas: CANT. | DESCRIPCION. La descripción empieza con el código y sigue el modelo y el color («SV0200 BONES BLACK WHITE»). No trae talles ni precios.
+- Los códigos de Servant son «SV» y cuatro cifras (SV0200, SV0601, SV0703). A mano la V puede parecer J, U o /: transcribila como SV.
+- Modelos conocidos: BONES, LOITERS, NÄCK (puede estar escrito NACK). Colores en inglés: BLACK, WHITE, TOTAL BLACK, GREY, OFF WHITE, BLACK GUM.
+- Recorré todos los renglones escritos, también el primero y el último. Los renglones vacíos se ignoran.
+Reglas:
+- No corrijas, no completes y no adivines. Si un número o una palabra no se lee con seguridad, transcribí lo más probable y explicalo en «dudas» (código y qué no se lee).
+- Ignorá firmas, sellos y el pie preimpreso.`;
+
 /** Valida las fotos que manda la pantalla. */
 export function validarFotos(fotos) {
   if (!Array.isArray(fotos) || !fotos.length) throw falla('Falta la foto del remito.');
@@ -366,6 +401,22 @@ export function normalizarUllua(crudo) {
   };
 }
 
+/** Normaliza el remito de Servant. Los talles los escribe el empleado en la app (servant.ts). */
+export function normalizarServant(crudo) {
+  const dudas = (Array.isArray(crudo?.dudas) ? crudo.dudas : []).slice(0, 50).map((d) => txt(d, 300)).filter(Boolean);
+  const renglones = [];
+  for (const r of (Array.isArray(crudo?.renglones) ? crudo.renglones : []).slice(0, 300)) {
+    const codigo = txt(r?.codigo, 30).toUpperCase().replace(/\s+/g, '');
+    if (!codigo) continue;
+    renglones.push({ codigo, descripcion: txt(r?.descripcion, 200), cantidad: cant(r?.cantidad) });
+  }
+  return {
+    numero: txt(crudo?.numero, 40),
+    fecha: /^\d{4}-\d{2}-\d{2}$/.test(String(crudo?.fecha || '')) ? crudo.fecha : '',
+    renglones, dudas, origen: 'foto',
+  };
+}
+
 /** Normaliza el remito de Reef. La curva, los talles y los precios se resuelven en la app con la lista (reef.ts). */
 export function normalizarReef(crudo) {
   const dudas = (Array.isArray(crudo?.dudas) ? crudo.dudas : []).slice(0, 50).map((d) => txt(d, 300)).filter(Boolean);
@@ -416,17 +467,18 @@ export async function leerRemito({ fotos, cliente, tipo = 'remito', esperados })
   const esFactura = tipo === 'factura';
   const esUllua = tipo === 'ullua';
   const esReef = tipo === 'reef';
+  const esServant = tipo === 'servant';
   const client = cliente || new Anthropic({ apiKey: claveEnv('ANTHROPIC_API_KEY') });
   const content = [
     ...validas.map((f) => ({ type: 'image', source: { type: 'base64', media_type: f.media, data: f.datos } })),
-    { type: 'text', text: esReef ? INSTRUCCIONES_REEF : esUllua ? INSTRUCCIONES_ULLUA : esFactura ? INSTRUCCIONES_FACTURA : esEntrega ? INSTRUCCIONES_ENTREGA : INSTRUCCIONES + ayudaEsperados(lista) },
+    { type: 'text', text: esServant ? INSTRUCCIONES_SERVANT : esReef ? INSTRUCCIONES_REEF : esUllua ? INSTRUCCIONES_ULLUA : esFactura ? INSTRUCCIONES_FACTURA : esEntrega ? INSTRUCCIONES_ENTREGA : INSTRUCCIONES + ayudaEsperados(lista) },
   ];
   const respuesta = await client.beta.messages.create({
     model: process.env.ANTHROPIC_MODEL || MODELO_POR_DEFECTO,
     max_tokens: 16000,
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
-    output_config: { effort: process.env.ANTHROPIC_EFFORT || 'medium', format: { type: 'json_schema', schema: esReef ? ESQUEMA_REEF : esUllua ? ESQUEMA_ULLUA : esFactura ? ESQUEMA_FACTURA : esEntrega ? ESQUEMA_ENTREGA : ESQUEMA } },
+    output_config: { effort: process.env.ANTHROPIC_EFFORT || 'medium', format: { type: 'json_schema', schema: esServant ? ESQUEMA_SERVANT : esReef ? ESQUEMA_REEF : esUllua ? ESQUEMA_ULLUA : esFactura ? ESQUEMA_FACTURA : esEntrega ? ESQUEMA_ENTREGA : ESQUEMA } },
     messages: [{ role: 'user', content }],
   });
   if (respuesta.stop_reason === 'refusal') throw falla('No se pudo leer la foto. Escribí el remito a mano.');
@@ -434,7 +486,7 @@ export async function leerRemito({ fotos, cliente, tipo = 'remito', esperados })
   const texto = (respuesta.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
   let crudo;
   try { crudo = JSON.parse(texto); } catch { throw falla('No se pudo leer la foto. Probá de nuevo o escribí el remito a mano.'); }
-  const leido = esReef ? normalizarReef(crudo) : esUllua ? normalizarUllua(crudo) : esFactura ? normalizarFactura(crudo) : esEntrega ? normalizarEntrega(crudo) : normalizarRemito(crudo);
+  const leido = esServant ? normalizarServant(crudo) : esReef ? normalizarReef(crudo) : esUllua ? normalizarUllua(crudo) : esFactura ? normalizarFactura(crudo) : esEntrega ? normalizarEntrega(crudo) : normalizarRemito(crudo);
   if (!leido.renglones.length) throw falla(`No encontré artículos en la foto. ¿Es ${esUllua ? 'el remito o la factura' : esFactura ? 'la factura' : esEntrega ? 'la planilla de entrega' : 'el remito'}? Probá con una foto más clara${esFactura ? '' : ' o escribilo a mano'}.`);
   return leido;
 }

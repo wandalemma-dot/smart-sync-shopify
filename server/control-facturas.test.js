@@ -79,6 +79,27 @@ describe('Reef: lista de precios (26-nov-2026)', () => {
   });
 });
 
+describe('Servant: entregas con el remito a mano (4-dic-2026)', () => {
+  it('guarda en su propia base lo que decía el remito y los talles que escribió el empleado, y se puede cargar', async () => {
+    const { fn } = memoria();
+    const entrega = {
+      id: 'E-2026-12-03-s', nombre: 'Remito 00002-00000009', fecha: '2026-12-03', origen: 'foto',
+      renglones: [
+        { codigo: 'SV0200', descripcion: 'BONES BLACK WHITE', precioMayor: 0, precioPublico: 0, cantidad: 4, cantidadRemito: 3, talles: [{ talle: '42', cantidad: 4 }] },
+        { codigo: 'SV0201', descripcion: 'BONES TOTAL BLACK', precioMayor: 0, precioPublico: 0, cantidad: 3, cantidadRemito: 3, talles: [] },
+      ],
+      documento: { tipo: 'remito', numero: '00002-00000009', remito: '00002-00000009', total: 0 },
+    };
+    await aplicar(fn, { proveedor: 'servant', accion: 'guardarEntrega', entrega });
+    const t = await leerTodo(fn, 'servant');
+    expect(t.entregas[0].renglones[0]).toMatchObject({ cantidad: 4, cantidadRemito: 3, talles: [{ talle: '42', cantidad: 4 }] });
+    expect(t.entregas[0].renglones[1]).toMatchObject({ cantidadRemito: 3, talles: [] });
+    expect((await leerTodo(fn, 'reef')).entregas).toEqual([]);
+    const r = await aplicar(fn, { proveedor: 'servant', accion: 'reservarCarga', entregaId: entrega.id, codigo: 'SV0200', firma: '2026-12-03|SV0200|4|42:4', detalle: {} });
+    expect(r.ok).toBe(true);
+  });
+});
+
 describe('Family: entregas sin factura (11-nov-2026)', () => {
   it('guarda la planilla con su consulta a Shopify, la lee y la borra junto con su remito', async () => {
     const { fn } = memoria();

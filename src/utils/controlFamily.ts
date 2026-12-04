@@ -24,6 +24,8 @@ export interface RenglonFamily {
   cantidad: number;          // suma de talles (o el total si no hay talles)
   talles: TalleCantidad[];
   totalImpreso?: number;     // columna TOTAL de la planilla, para controlar la suma
+  /** Servant (4-dic-2026): lo que decía el remito, antes de que el empleado escriba los talles que entraron. */
+  cantidadRemito?: number;
 }
 /** Un producto de Shopify que corresponde al código de Family. */
 export interface ProductoFamily { titulo: string; vendor: string; precios: number[]; costos: number[]; talles: string[] }

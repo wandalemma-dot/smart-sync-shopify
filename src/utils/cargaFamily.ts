@@ -588,7 +588,7 @@ function opcionReposicion(r: RenglonFamily, p: ProductoCarga | undefined, fila: 
   const lineas: LineaReposicion[] = [];
   const faltan: string[] = [], dobles: string[] = [], sinControl: string[] = [];
   const pares = r.talles.length ? r.talles : p.variantes.length === 1 ? [{ talle: p.variantes[0].talle, cantidad: r.cantidad }] : null;
-  if (!pares) return { ...base, accion: null, bloqueo: 'La planilla no trae talles y el producto tiene varios: cargalo a mano.' };
+  if (!pares) return { ...base, accion: null, bloqueo: m.sinTalles ?? 'La planilla no trae talles y el producto tiene varios: cargalo a mano.' };
   for (const t of pares) {
     const vs = r.talles.length ? p.variantes.filter((v) => talleFamily(v.talle) === talleFamily(t.talle)) : p.variantes;
     if (!vs.length) { faltan.push(t.talle); continue; }
@@ -612,7 +612,7 @@ function opcionReposicion(r: RenglonFamily, p: ProductoCarga | undefined, fila: 
  * cómo se reconocen sus productos, en qué sucursal se suma el stock y cómo se crea un producto nuevo.
  */
 export interface Marketplace extends BuscadorShopify {
-  id: 'family' | 'ullua' | 'reef';
+  id: 'family' | 'ullua' | 'reef' | 'servant';
   /** Para los mensajes. */
   nombre: string;
   sucursal: string;
@@ -621,6 +621,8 @@ export interface Marketplace extends BuscadorShopify {
   alta: (r: RenglonFamily) => OpcionCarga;
   /** El costo que tiene que tener en Shopify un artículo de la entrega (para avisar si es otro). */
   costoEsperado?: (r: RenglonFamily) => number | null;
+  /** Servant: qué decir cuando el artículo no tiene talles y el producto tiene varios. */
+  sinTalles?: string;
 }
 export const FAMILY: Marketplace = {
   id: 'family', nombre: 'Family', sucursal: SUCURSAL_FAMILY, consultaNombre: `vendor:${VENDOR_FAMILY}`,
