@@ -116,10 +116,14 @@ describe('Family: entregas sin factura (11-nov-2026)', () => {
     expect(t.remitos[entrega.id].numero).toBe('0001-00002715');
     expect((await leerTodo(fn, 'id')).entregas).toEqual([]);
     await expect(aplicar(fn, { proveedor: 'family', accion: 'guardarEntrega', entrega: { ...entrega, fecha: '30/10' } })).rejects.toThrow(/Fecha/);
+    // Dar por cerrada (4-dic-2026, gax: «tiene que estar para todos los proveedores por igual»).
+    await aplicar(fn, { proveedor: 'family', accion: 'archivarEntrega', entregaId: entrega.id, estado: 'cerrada' });
+    expect((await leerTodo(fn, 'family')).archivo[entrega.id]).toMatchObject({ estado: 'cerrada' });
     await aplicar(fn, { proveedor: 'family', accion: 'borrarEntrega', id: entrega.id });
     t = await leerTodo(fn, 'family');
     expect(t.entregas).toEqual([]);
     expect(t.remitos).toEqual({});
+    expect(t.archivo).toEqual({});
   });
 
   it('marca de carga en Shopify: una sola vez por entrega y artículo, sobrevive al borrado de la entrega', async () => {

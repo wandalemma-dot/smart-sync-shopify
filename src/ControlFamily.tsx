@@ -45,7 +45,9 @@ import { shopifyGraphQL } from './utils/shopify';
 import {
   adjuntarATrello, anotarEnPlanilla, apiControl, archivosFamily, botonChico, crearEnTrello, listasDeTrello, botonPrincipal, enlace, fechaAr, hoy, inputSt, leerFotos, mensaje, slug, td, th,
 } from './utils/entregasUi';
-import { fechaIngreso, filaPlanillaFamily } from './utils/avisoAdmin';
+import { conCargasAnteriores, fechaIngreso, filaPlanillaFamily, resultadosGuardados, textoAvisoAdminFamily } from './utils/avisoAdmin';
+import { enlacesMail, type MailsAviso } from './utils/avisoPrecio';
+import { AvisoMail } from './AvisoMail';
 import { listaFinalizado } from './utils/listasTrello';
 import { descripcionTarjetaFamily, nombreTarjetaFamily, papel } from './utils/trelloFamily';
 
@@ -162,6 +164,11 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
   // Archivos subidos en esta pantalla, por entrega, para adjuntarlos a la tarjeta de Trello (no se guardan en la base).
   const [archivos, setArchivos] = useState<Record<string, { planilla: File[]; remito: File[] }>>({});
   const [enTrello, setEnTrello] = useState<Record<string, string>>({});
+  // Entregas dadas por cerradas (o vueltas a abrir) a mano, y el mail a administración (4-dic-2026, gax: «eso
+  // tiene que estar para todos los proveedores por igual»).
+  const [archivo, setArchivo] = useState<Record<string, { estado: 'cerrada' | 'abierta' }>>({});
+  const [mailsAdmin, setMailsAdmin] = useState<MailsAviso>({ para: [], copia: [] });
+  const [avisoAdmin, setAvisoAdmin] = useState<{ asunto: string; cuerpo: string } | null>(null);
   const guardarArchivos = (id: string, planilla: File[], remito: File[]) => setArchivos((a) => ({
     ...a, [id]: { planilla: planilla.length ? planilla : a[id]?.planilla ?? [], remito: remito.length ? remito : a[id]?.remito ?? [] },
   }));
@@ -172,6 +179,7 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
       const d = await api();
       // Cualquier cambio guardado deja vieja la vista previa de la carga: hay que armarla de nuevo.
       setEntregas(d.entregas ?? []); setRemitos(d.remitos ?? {}); setCargas(d.cargas ?? {}); setSinBase(false); setArmado(null);
+      setArchivo(d.archivo ?? {}); setMailsAdmin(d.mailsAdmin ?? { para: [], copia: [] });
       setLista(d.lista && Array.isArray(d.lista.articulos) ? d.lista : null);
     } catch (e) { setError(mensaje(e)); setSinBase(!!(e as { sinBase?: boolean }).sinBase); setEntregas([]); setRemitos({}); setCargas({}); }
     finally { setCargando(false); }
@@ -185,8 +193,11 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
   // de una línea, las entregas ya cargadas enteras. Dentro de cada grupo, la más nueva primero.
   const tarjetas = useMemo(() => resultados.map((r) => {
     const deEntrega = cargasDeEntrega(cargas, r.entrega.id);
-    return { r, cargas: deEntrega, completa: estadoShopifyEntrega(r.filas.map((f) => f.codigo), deEntrega).completa };
-  }), [resultados, cargas]);
+    const manual = archivo[r.entrega.id]?.estado;
+    // Cerrada: toda cargada (salvo que se haya vuelto a abrir) o dada por cerrada a mano aunque falte algo.
+    const completa = manual === 'cerrada' || (manual !== 'abierta' && estadoShopifyEntrega(r.filas.map((f) => f.codigo), deEntrega).completa);
+    return { r, cargas: deEntrega, completa, manual };
+  }), [resultados, cargas, archivo]);
   const pendientes = tarjetas.filter((t) => !t.completa);
   const cargadas = tarjetas.filter((t) => t.completa);
 
@@ -330,9 +341,22 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
       setResultadoCarga(resultados);
       setArmado(null);
       const algo = resultados.some((x) => x.estado === 'cargada' || x.estado === 'parcial' || (x.detalle?.sumados.length ?? 0) > 0);
+      if (algo && entrega) setAvisoAdmin(mailAdmin(entrega, conCargasAnteriores(eid, resultados, cargas)));
       if (algo && entrega && !yaAnotada) setAvisos([await anotarFamily(entrega), ...await tarjetaFamily(entrega)]);
     } catch (e) { setAvisos([`La carga se cortó: ${mensaje(e)} Revisá en Shopify qué quedó cargado antes de volver a intentar.`]); }
     finally { setOcupado(''); await recargar(); }
+  }
+
+  /** El mail a administración de la entrega, con todo lo cargado de ella (lo envía la persona). */
+  function mailAdmin(r: ResultadoFamily, resultados: ResultadoCarga[]) {
+    const hoyAr = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+    return textoAvisoAdminFamily({ r, resultados, nombre, sucursal, hoy: hoyAr, ingreso: fechaIngreso(r.entrega, r.remito).fecha });
+  }
+
+  async function archivar(r: ResultadoFamily, estado: 'cerrada' | 'abierta') {
+    if (estado === 'cerrada' && !confirm(`¿Dar por cerrada la entrega del ${fechaAr(r.entrega.fecha)}? Pasa al apartado verde de cargadas y cerradas; la podés volver a abrir cuando quieras. No cambia nada en Shopify.`)) return;
+    setArmado(null);
+    await guardar({ accion: 'archivarEntrega', entregaId: r.entrega.id, estado });
   }
 
   /**
@@ -419,6 +443,9 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
       {error && !sinBase && <p style={{ color: '#f87171', fontWeight: 'bold' }}>⚠ {error}</p>}
       {ocupado && <p style={{ fontSize: '0.88rem', color: '#93c5fd' }}>⏳ {ocupado}</p>}
       {cargando && <p style={{ fontSize: '0.8rem', opacity: 0.7 }}>Cargando…</p>}
+      {avisoAdmin && <AvisoMail aviso={avisoAdmin} mails={mailsAdmin} ocupado={!!ocupado}
+        titulo="✉️ Avisá a administración la carga" boton="✉️ Enviar aviso a administración (Gmail)" placeholder="mail de administración"
+        onGuardarMails={async (m) => { await api({ accion: 'guardarMailsAviso', tipo: 'admin', ...m }); await recargar(); }} onCerrar={() => setAvisoAdmin(null)} />}
       {resultadoCarga && <ResultadosCarga resultados={resultadoCarga} sucursal={sucursal} conVentas={false} onCerrar={() => setResultadoCarga(null)} />}
       {avisos.length > 0 && <div style={{ fontSize: '0.84rem', margin: '6px 0 12px', padding: '8px 10px', background: 'rgba(255,255,255,0.04)', borderRadius: 8 }}>
         {avisos.map((a, i) => <div key={i}>• {a}</div>)}
@@ -464,15 +491,18 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
         ...(pendientes.length && cargadas.length ? [<Separador key="sep-pendientes" color={AMARILLO} texto={`⏳ Falta cargar en Shopify (${pendientes.length})`} />] : []),
         ...pendientes.map(tarjeta),
         ...(cargadas.length && !pendientes.length ? [<p key="sin-pendientes" style={{ opacity: 0.7, fontSize: '0.85rem' }}>No hay entregas pendientes de cargar en Shopify.</p>] : []),
-        ...(cargadas.length ? [<Separador key="sep-cargadas" color={VERDE} texto={`✔ Cargadas en Shopify (${cargadas.length})`} />] : []),
+        ...(cargadas.length ? [<Separador key="sep-cargadas" color={VERDE} texto={`✔ Cargadas y cerradas (${cargadas.length})`} />] : []),
         ...cargadas.map(tarjeta),
       ]}
     </div>
   );
 
-  function tarjeta({ r, cargas: deEntrega }: (typeof tarjetas)[number]) {
+  function tarjeta({ r, cargas: deEntrega, completa, manual }: (typeof tarjetas)[number]) {
+    const guardadas = resultadosGuardados(r.entrega.id, cargas);
+    const mail = guardadas.length ? mailAdmin(r, guardadas) : null;
     return <TarjetaFamily key={r.entrega.id} cfg={cfg} r={r} abierta={abierta === r.entrega.id} ocupado={!!ocupado}
-        cargas={deEntrega}
+        cargas={deEntrega} cerrada={completa} cerradaAMano={manual === 'cerrada'} onArchivar={(estado) => archivar(r, estado)}
+        mail={mail && { ...mail, gmail: enlacesMail(mailsAdmin, mail.asunto, mail.cuerpo).gmail, para: mailsAdmin.para }}
         plan={armado?.entregaId === r.entrega.id ? armado : null}
         onArmar={() => armarCarga(r)} onConfirmar={(el) => armado && confirmarCarga(armado, el)} onCancelarCarga={() => setArmado(null)}
         onLiberar={(codigo, c) => liberarCarga(r.entrega.id, codigo, c)}
@@ -543,8 +573,12 @@ function estadoFila(f: FilaFamily, sinRemito = false): [string, string] {
   return ['✅', '#34d399'];
 }
 
-function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConfirmar, onCancelarCarga, onLiberar, onAbrir, onFotos, enTrello, onTrello, onGuardarRemito, onBorrarRemito, onGuardarEntrega, onFecha, onIngreso, onConsultar, onBorrar }: {
+function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, cerrada, cerradaAMano, onArchivar, mail, plan, onArmar, onConfirmar, onCancelarCarga, onLiberar, onAbrir, onFotos, enTrello, onTrello, onGuardarRemito, onBorrarRemito, onGuardarEntrega, onFecha, onIngreso, onConsultar, onBorrar }: {
   cfg: Config; r: ResultadoFamily; abierta: boolean; ocupado: boolean; cargas: Record<string, CargaFamily>; plan: PlanCarga | null;
+  /** En el apartado de cargadas y cerradas (toda cargada, o cerrada a mano). */
+  cerrada: boolean; cerradaAMano: boolean; onArchivar: (estado: 'cerrada' | 'abierta') => void;
+  /** Mail a administración con lo ya cargado (null si todavía no se cargó nada). */
+  mail: { asunto: string; cuerpo: string; gmail: string; para: string[] } | null;
   onArmar: () => void; onConfirmar: (e: EleccionesCarga) => void; onCancelarCarga: () => void; onLiberar: (codigo: string, c: CargaFamily) => void;
   onAbrir: () => void; onFotos: (f: File[]) => void;
   enTrello: string; onTrello: (que: 'planilla' | 'remito', f: File[]) => void;
@@ -588,7 +622,7 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConf
   const enShopify = estadoShopifyEntrega(r.filas.map((f) => f.codigo), cargas);
   const cargados = enShopify.cargados;
   // Lo que falta cargar en Shopify va en amarillo; el rojo (no coincide con el remito) manda porque hay que arreglarlo antes.
-  const color = enShopify.completa || r.semaforo === 'revisar' ? s.color : AMARILLO;
+  const color = enShopify.completa || cerrada || r.semaforo === 'revisar' ? s.color : AMARILLO;
   const aRevisar = Object.entries(cargas).filter(([, c]) => c.estado !== 'cargada');
   const puedeCargar = r.semaforo === 'ok' || r.semaforo === 'observaciones';
   // Cargada entera o en parte: «hay que darlos de alta» deja de ser cierto para lo ya cargado.
@@ -596,17 +630,17 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConf
   const motivos = enShopify.completa ? [...r.motivos.filter((m) => !/^(🆕|🔁)/.test(m)), '✔ Entrega cargada en Shopify.']
     : cargados ? [...r.motivos.filter((m) => !/^(🆕|🔁)/.test(m)),
       `✔ Ya cargado en Shopify: ${r.filas.filter((f) => cargas[f.codigo]?.estado === 'cargada').map((f) => f.codigo).join(', ')}.`,
-      ...(pendientes.length ? [`⏳ Falta cargar: ${pendientes.join(', ')}. Cuando llegue, tocá «⬆️ Cargar en Shopify».`] : [])]
+      ...(pendientes.length ? [cerradaAMano ? `✅ Dada por cerrada a mano: ${pendientes.join(', ')} no se cargó desde la app (no llegó o se cargó a mano).` : `⏳ Falta cargar: ${pendientes.join(', ')}. Cuando llegue, tocá «⬆️ Cargar en Shopify».`] : [])]
     : [...r.motivos];
-  if (faltanTalles.length && !enShopify.completa) motivos.unshift(`👟 Faltan los talles de ${faltanTalles.join(', ')}: escribí cuántos pares entraron de cada talle en «👟 Talles que entraron». Sin talles no se cargan.`);
+  if (faltanTalles.length && !enShopify.completa && !cerrada) motivos.unshift(`👟 Faltan los talles de ${faltanTalles.join(', ')}: escribí cuántos pares entraron de cada talle en «👟 Talles que entraron». Sin talles no se cargan.`);
   return (
     <div style={{ border: `1px solid ${color}${enShopify.completa ? '66' : '99'}`, borderRadius: 10, padding: '10px 12px', marginBottom: 12, background: `${color}${enShopify.completa ? '0d' : '14'}` }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', cursor: 'pointer' }} onClick={onAbrir}>
         <strong>{abierta ? '▾' : '▸'} Entrega del {fechaAr(e.fecha)}</strong>
         <span style={{ opacity: 0.8, fontSize: '0.85rem' }}>{r.filas.length} artículos · {r.unidades} u.{r.nuevos ? ` · 🆕 ${r.nuevos} nuevo(s)` : ''}{r.reposiciones ? ` · 🔁 ${r.reposiciones} reposición` : ''}</span>
         <span style={{ color: s.color, fontWeight: 'bold' }}>{s.icono} {s.texto}</span>
-        <span style={{ color: enShopify.completa ? VERDE : AMARILLO, border: `1px solid ${enShopify.completa ? VERDE : AMARILLO}88`, borderRadius: 999, padding: '1px 9px', fontSize: '0.82rem', fontWeight: 'bold' }}>
-          {enShopify.completa ? '✔ Cargada en Shopify' : `⏳ Falta cargar en Shopify${cargados ? `: ${cargados} de ${enShopify.total} cargados` : ''}`}
+        <span style={{ color: enShopify.completa || cerradaAMano ? VERDE : AMARILLO, border: `1px solid ${enShopify.completa || cerradaAMano ? VERDE : AMARILLO}88`, borderRadius: 999, padding: '1px 9px', fontSize: '0.82rem', fontWeight: 'bold' }}>
+          {enShopify.completa ? '✔ Cargada en Shopify' : cerradaAMano ? `✅ Cerrada a mano${cargados ? ` (${cargados} de ${enShopify.total} cargados)` : ''}` : `⏳ Falta cargar en Shopify${cargados ? `: ${cargados} de ${enShopify.total} cargados` : ''}`}
         </span>
       </div>
 
@@ -627,10 +661,17 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConf
             {!r.remito && <Archivo etiqueta="📷 Subir foto" accept="image/*" multiple disabled={ocupado} estilo={botonChico} onArchivos={onFotos} />}
             <button style={botonChico} onClick={() => abrir('remito')}>{r.remito ? '✏️ Ver o corregir' : '✏️ Escribirlo'}</button>
           </Parte>}
-        <Parte ok={enShopify.completa} titulo="Shopify" detalle={cargados ? `${cargados} de ${enShopify.total} cargados` : 'sin cargar'}>
-          {!enShopify.completa && !plan && <button style={{ ...botonChico, opacity: puedeCargar && !ocupado ? 1 : 0.5 }} disabled={ocupado}
+        <Parte ok={enShopify.completa || cerradaAMano} titulo="Shopify" detalle={`${cargados ? `${cargados} de ${enShopify.total} cargados` : 'sin cargar'}${cerradaAMano && !enShopify.completa ? ' · cerrada a mano' : ''}`}>
+          {!enShopify.completa && !cerrada && !plan && <button style={{ ...botonChico, opacity: puedeCargar && !ocupado ? 1 : 0.5 }} disabled={ocupado}
             title={puedeCargar ? 'Crea los nuevos y suma la reposición, con vista previa y confirmación' : cfg.unPapel ? 'Revisá los avisos primero' : 'Primero la planilla tiene que coincidir con el remito'}
             onClick={onArmar}>⬆️ Cargar en Shopify</button>}
+          {!plan && (cerrada
+            ? <button style={botonChico} disabled={ocupado} onClick={() => onArchivar('abierta')}>Volver a abrir</button>
+            : <button style={botonChico} disabled={ocupado}
+              title={enShopify.completa ? 'Pasa la entrega al apartado verde de cargadas y cerradas. La podés volver a abrir.' : 'Solo si lo que falta no llegó o lo cargaste a mano. Pasa la entrega al apartado verde; la podés volver a abrir.'}
+              onClick={() => onArchivar('cerrada')}>{enShopify.completa ? '✅ Dar por cerrada' : '✅ Dar por cerrada (lo que falta no llegó o lo cargué a mano)'}</button>)}
+          {mail && <a href={mail.gmail} target="_blank" rel="noreferrer" style={{ ...botonChico, textDecoration: 'none' }}
+            title={mail.para.length ? `Para ${mail.para.join(', ')}` : 'Sin destinatario guardado: lo completás en Gmail (se guarda en el aviso que aparece después de cargar)'}>✉️ Mail a administración</a>}
         </Parte>
         {cargados > 0 && <Parte ok={!!enTrello} titulo="Trello" detalle={enTrello ? 'tarjeta en FINALIZADO' : 'se crea al cargar'}>
           {enTrello && <a href={enTrello} target="_blank" rel="noreferrer" style={{ ...botonChico, textDecoration: 'none' }}>🗂️ Ver tarjeta</a>}
@@ -704,7 +745,7 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, plan, onArmar, onConf
               📅 entró el <input type="date" value={ingreso.fecha} style={inputSt} disabled={ocupado}
                 onChange={(ev) => ev.target.value && ev.target.value !== ingreso.fecha && onIngreso(ev.target.value)} /></label>
             {e.shopify?.fecha && <span style={{ opacity: 0.65 }}>Shopify consultado el {fechaAr(e.shopify.fecha)}</span>}
-            {!enShopify.completa && !plan && <button style={botonChico} disabled={ocupado} onClick={onArmar}>⬆️ Cargar en Shopify</button>}
+            {!enShopify.completa && !cerrada && !plan && <button style={botonChico} disabled={ocupado} onClick={onArmar}>⬆️ Cargar en Shopify</button>}
             {Object.entries(cargas).filter(([, c]) => c.estado === 'cargada').map(([codigo, c]) => (
               <button key={codigo} style={{ ...botonChico, background: 'transparent', opacity: 0.7 }} disabled={ocupado} title={textoCarga(c)} onClick={() => onLiberar(codigo, c)}>🔓 {codigo}</button>
             ))}
