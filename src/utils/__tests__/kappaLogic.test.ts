@@ -3,7 +3,7 @@ import { describe,it,expect,vi,beforeEach } from 'vitest';
 import * as XLSX from 'xlsx';
 import { readFileSync,existsSync } from 'node:fs';
 import { parseKappa,leerKappa,coincideVarianteKappa } from '../kappaLogic';
-import { createProducts } from '../createProducts';
+import { createProducts } from './fotosPruebaSync';
 import { planStockWrite } from '../writeStock';
 import { processFiles,buildMatrixProducts,downloadMatrixCSV } from '../syncLogic';
 const {graphql,download}=vi.hoisted(()=>({graphql:vi.fn(),download:vi.fn()}));

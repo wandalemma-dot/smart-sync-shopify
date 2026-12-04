@@ -3,7 +3,7 @@ import * as XLSX from 'xlsx';
 import { readFileSync, existsSync } from 'node:fs';
 import { parseReebokCalzado, precioReebokCalzado, tablaReebok, REEBOK_SIN_TABLA, tituloReebokCalzado } from '../reebokCalzado';
 import { buildMatrixProducts, processFiles, downloadMatrixCSV } from '../syncLogic';
-import { createProducts } from '../createProducts';
+import { createProducts } from './fotosPruebaSync';
 import { planStockWrite } from '../writeStock';
 const { graphql, download } = vi.hoisted(() => ({ graphql: vi.fn(), download: vi.fn() }));
 vi.mock('../shopify', () => ({ shopifyGraphQL: graphql, mismaSucursal: (a: string,b: string) => a===b }));

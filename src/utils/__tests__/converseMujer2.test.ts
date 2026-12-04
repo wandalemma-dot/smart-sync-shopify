@@ -8,7 +8,7 @@ import {
   downloadInventoryCSV, downloadMatrixCSV, problemaTablaConverse,
 } from '../syncLogic';
 import type { MissingProduct, SyncResult } from '../syncLogic';
-import { createProducts } from '../createProducts';
+import { createProducts } from './fotosPruebaSync';
 import { planStockWrite } from '../writeStock';
 
 const { graphql, download } = vi.hoisted(() => ({ graphql: vi.fn(), download: vi.fn() }));

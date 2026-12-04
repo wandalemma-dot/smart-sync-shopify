@@ -1,9 +1,10 @@
 // Carga de las entregas de Family en Shopify (11-nov-2026, pedido de gax). Shopify SIMULADO: ninguna escritura real.
 import { describe, it, expect, vi } from 'vitest';
 import { avisoLiberar,
-  accionesElegidas, candidatosPorNombre, cargasDeEntrega, costoFamily, ejecutarCargaFamily, esBrandCo, estadoShopifyEntrega, firmaCarga, leerEstadoCarga,
-  noSeEjecuto, planCargaFamily, resumenCarga, talleAlta, tituloFamily, type CargaFamily, type DepsCarga, type EstadoCarga, type PlanCarga, type ProductoCarga,
+  candidatosPorNombre, cargasDeEntrega, costoFamily, esBrandCo, estadoShopifyEntrega, firmaCarga, leerEstadoCarga,
+  noSeEjecuto, planCargaFamily, talleAlta, tituloFamily, type CargaFamily, type DepsCarga, type EstadoCarga, type PlanCarga, type ProductoCarga,
 } from '../cargaFamily';
+import { accionesElegidas, ejecutarCargaFamily, resumenCarga } from './fotosPrueba';
 import { controlarEntregaFamily, leerEntregaFamily, type EntregaFamily } from '../controlFamily';
 import type { Remito } from '../controlFacturas';
 

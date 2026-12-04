@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildMatrixProducts, downloadMatrixCSV, tituloNuevoConverse } from '../syncLogic';
 import type { SyncResult } from '../syncLogic';
-import { createProducts } from '../createProducts';
+import { createProducts } from './fotosPruebaSync';
 const { graphql, download } = vi.hoisted(() => ({ graphql: vi.fn(), download: vi.fn() }));
 vi.mock('../shopify', () => ({ shopifyGraphQL: graphql, mismaSucursal: (a: string, b: string) => a === b }));
 vi.mock('../csv', async original => ({ ...await original<typeof import('../csv')>(), triggerDownload: download }));

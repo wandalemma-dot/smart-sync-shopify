@@ -4,6 +4,8 @@ import type { SyncConfig, SyncResult } from './utils/syncLogic';
 import { planStockWrite, executeStockWrite, activarEnSucursal, enderezarTallesCorridos, crearTallesFaltantes } from './utils/writeStock';
 import type { StockPlan } from './utils/writeStock';
 import { createProducts } from './utils/createProducts';
+import { FotosAlta } from './PanelCarga';
+import type { FotoProducto } from './utils/fotosProducto';
 import { aplicarPrecios, actualizacionesAplicables, sinCambios, margenPct } from './utils/updatePrices';
 import Reposicion from './Reposicion';
 import PedidoId from './PedidoId';
@@ -166,14 +168,18 @@ export default function App() {
   const [noCrear, setNoCrear] = useState<Record<string, boolean>>({});
 
   const paraCrear = (r: SyncResult) => r.missingProducts.filter(p => !noCrear[p.coditm]);
+  // Foto obligatoria (4-dic-2026, gax): cada producto nuevo necesita al menos una foto. Sin foto no se crea.
+  const [fotosNuevos, setFotosNuevos] = useState<Record<string, FotoProducto[]>>({});
+  const conFoto = (p: { coditm: string }) => (fotosNuevos[p.coditm]?.length ?? 0) > 0;
 
   const handleCreateProducts = async (limit?: number) => {
     if (!result) return;
-    const elegidos = paraCrear(result).map(p => p.coditm);
-    if (elegidos.length === 0) { alert('No hay ningún producto tildado para crear.'); return; }
+    const elegidos = paraCrear(result).filter(conFoto).map(p => p.coditm);
+    if (elegidos.length === 0) { alert('No hay ningún producto tildado con foto para crear.'); return; }
     setCreating(true); setCreateDone(null);
     try {
-      const res = await createProducts(result, config, tableSelections, elegidos, limit);
+      const fotos = Object.fromEntries(elegidos.map(c => [c, (fotosNuevos[c] ?? []).map(f => f.url)]));
+      const res = await createProducts(result, config, tableSelections, elegidos, limit, undefined, fotos);
       setCreateDone(`Creados ${res.created} · fallidos ${res.failed}` + (res.errors.length ? ` · ${res.errors.slice(0, 2).join(' | ')}` : ''));
     } catch (e: any) {
       alert('Error creando productos: ' + e.message);
@@ -276,6 +282,7 @@ export default function App() {
     setLoadingText('Analizando archivos y conectando con Shopify...');
     invalidateAnalysis();
     setTableSelections({});
+    setFotosNuevos({});
     setCreateConfirm(false);
     setCreateDone(null);
     setPreviewReady(false);
@@ -708,7 +715,9 @@ export default function App() {
                y poder elegir producto por producto cuál crear (hay cordones y
                cosas sueltas que no quiere publicar). */}
           {result?.missingProducts && result.missingProducts.length > 0 && (() => {
-            const elegidos = paraCrear(result);
+            const tildados = paraCrear(result);
+            const sinFoto = tildados.filter(p => !conFoto(p));
+            const elegidos = tildados.filter(conFoto);
             const pendientes = config.brand === 'converse'
               ? elegidos.filter(p => problemaTablaConverse(p, tableSelections[p.coditm])) : [];
             const total = result.missingProducts.length;
@@ -717,7 +726,7 @@ export default function App() {
               <h3 style={{ color: '#a78bfa', marginTop: 0 }}>🚀 Crear los nuevos directo en Shopify</h3>
               <p style={{ fontSize: '0.85rem', opacity: 0.85, marginTop: 0 }}>
                 Se crean en <strong>Activo</strong>, publicados <strong>solo en Point of Sale</strong>, con el stock del archivo.
-                Destildá lo que no quieras publicar. Probá primero con 1.
+                Destildá lo que no quieras publicar. Cada producto necesita <strong>por lo menos una foto</strong>: sin foto no se crea. Probá primero con 1.
                 {' '}Ordenados de mayor a menor cantidad total de unidades.
               </p>
 
@@ -735,6 +744,9 @@ export default function App() {
                   Se van a crear: <strong style={{ color: '#a78bfa' }}>{elegidos.length}</strong> de {total}
                 </span>
               </div>
+              {sinFoto.length > 0 && <p role="alert" style={{ color: '#fb923c', fontSize: '0.85rem', margin: '0 0 0.6rem' }}>
+                📷 {sinFoto.length === 1 ? `${sinFoto[0].coditm.toUpperCase()} está tildado y no tiene foto: no se crea hasta agregarla.` : `${sinFoto.length} productos tildados no tienen foto: no se crean hasta agregarla.`}
+              </p>}
 
               <div style={{ maxHeight: '320px', overflowY: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '6px', marginBottom: '0.8rem' }}>
                 {result.missingProducts.map(p => {
@@ -758,6 +770,8 @@ export default function App() {
                           {' · '}{talles.slice(0, 8).map(([t, q]) => `${t}:${q}`).join('  ')}{talles.length > 8 ? ' …' : ''}
                         </div>
                         {problema && <div style={{ fontSize: '0.8rem', color: '#fbbf24', marginTop: 4 }}>{problema}</div>}
+                        {!off && <div style={{ marginTop: 4 }}><FotosAlta compacto fotos={fotosNuevos[p.coditm] ?? []} nombre={p.title} disabled={creating}
+                          onFotos={f => setFotosNuevos(x => ({ ...x, [p.coditm]: f }))} /></div>}
                         {(config.reebokCalzado || config.kappaCalzado || config.brand === 'crocs') && <div style={{ color: p.sizeConversion ? '#a7f3d0' : '#fbbf24', marginTop: 4 }}>
                           {p.tablaTalle} · {p.sizeConversion ? 'JSON de equivalencias incluido' : 'Size Conversion vacío: revisión manual'}
                         </div>}
@@ -791,7 +805,7 @@ export default function App() {
 
               <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                 <button className="btn-primary" style={{ background: '#3b82f6' }} onClick={() => handleCreateProducts(1)} disabled={creating || elegidos.length === 0 || pendientes.length > 0}>
-                  {creating ? <span className="loader"></span> : '🧪 Crear 1 de prueba (el primero tildado)'}
+                  {creating ? <span className="loader"></span> : '🧪 Crear 1 de prueba (el primero tildado con foto)'}
                 </button>
               </div>
               <label style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '0.8rem', fontSize: '0.9rem' }}>

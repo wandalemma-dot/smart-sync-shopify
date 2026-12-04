@@ -8,7 +8,8 @@ import {
 } from '../target';
 import { analizarFacturas, type Factura, type Pedido, type Remito } from '../controlFacturas';
 import { colorDeSku, nombreColor, planCargaTarget, skuColorTarget, slugColor } from '../cargaTarget';
-import { accionesElegidas, ejecutarCargaFamily, precioAEscribir, type AltaFamily, type ReposicionFamily } from '../cargaFamily';
+import { precioAEscribir, type AltaFamily, type ReposicionFamily } from '../cargaFamily';
+import { accionesElegidas, ejecutarCargaFamily } from './fotosPrueba';
 import type { EstadoCargaId, ProductoId } from '../cargaId';
 import { margenPct } from '../margen';
 

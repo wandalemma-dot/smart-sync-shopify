@@ -288,3 +288,25 @@ describe('vista previa de la carga: remito sin talles (21-nov-2026, gax: LAN0122
     expect(h).not.toMatch(/\(remito 0\)/);
   });
 });
+
+// Foto obligatoria (4-dic-2026, gax): el producto nuevo muestra «Agregar foto» y, sin foto, no se carga.
+describe('vista previa de la carga: foto del producto nuevo', () => {
+  const conAlta = {
+    entregaId: 'E-1', locationId: 'gid://shopify/Location/9', posId: null, avisos: [], sucursal: 'ULLUA',
+    items: [{
+      codigo: 'SJ0200', descripcion: 'BONES BLACK WHITE', unidades: 3, firma: 'f', estado: 'listo', motivo: '',
+      opciones: [{ clave: 'alta', etiqueta: 'Crear', avisos: [], accion: {
+        tipo: 'alta', titulo: 'Remera Bones Negro Blanco', productType: 'Remera', etiquetas: ['SJ0200'], gramos: 300, precio: 39999, costo: 17000,
+        variantes: [{ talle: 'M', sku: 'SJ0200M', cantidad: 3 }],
+      } }],
+    }, plan.items[0]],
+  } as unknown as PlanCarga;
+  it('pide la foto del nuevo, avisa que no se carga y la reposición no pide foto', () => {
+    const html = renderToStaticMarkup(<PanelCarga plan={conAlta} ocupado={false} onConfirmar={() => undefined} onCancelar={() => undefined} sucursal="ULLUA" explicacion="" />);
+    expect(html).toMatch(/Agregar foto/);
+    expect(html.match(/Agregar foto/g)).toHaveLength(1);
+    expect(html).toMatch(/Obligatoria: sin foto este producto no se crea/);
+    expect(html).toMatch(/SJ0200 es un producto nuevo y no tiene foto: no se carga hasta agregarla/);
+    expect(html).toMatch(/0 nuevo|1 reposición/);
+  });
+});
