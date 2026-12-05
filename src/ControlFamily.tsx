@@ -701,7 +701,7 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, cerrada, cerradaAMano
         ayuda={AYUDA_REMITO} etiqueta="💾 Guardar remito" errores={errores} dudas={r.remito?.dudas ?? []}
         extra={r.remito && <>
           <Archivo etiqueta="📷 Volver a leer de la foto" accept="image/*" multiple disabled={ocupado} estilo={botonChico} onArchivos={(x) => { setEditando(null); onFotos(x); }} />
-          <button style={{ ...botonChico, color: '#f87171' }} onClick={onBorrarRemito}>Borrar remito</button>
+          {!Object.keys(cargas).length && <button style={{ ...botonChico, color: '#f87171' }} onClick={onBorrarRemito}>Borrar remito</button>}
         </>} />}
       {editando === 'planilla' && <EditorTexto texto={texto} onTexto={setTexto} onGuardar={guardarPlanilla} onCancelar={() => setEditando(null)}
         ayuda={ayudaDe(cfg)} etiqueta={cfg.unPapel ? '💾 Guardar' : '💾 Guardar planilla'} errores={errores} dudas={e.dudas ?? []} />}
@@ -746,10 +746,10 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, cerrada, cerradaAMano
                 onChange={(ev) => ev.target.value && ev.target.value !== ingreso.fecha && onIngreso(ev.target.value)} /></label>
             {e.shopify?.fecha && <span style={{ opacity: 0.65 }}>Shopify consultado el {fechaAr(e.shopify.fecha)}</span>}
             {!enShopify.completa && !cerrada && !plan && <button style={botonChico} disabled={ocupado} onClick={onArmar}>⬆️ Cargar en Shopify</button>}
-            {Object.entries(cargas).filter(([, c]) => c.estado === 'cargada').map(([codigo, c]) => (
-              <button key={codigo} style={{ ...botonChico, background: 'transparent', opacity: 0.7 }} disabled={ocupado} title={textoCarga(c)} onClick={() => onLiberar(codigo, c)}>🔓 {codigo}</button>
-            ))}
-            <button style={{ ...botonChico, background: 'transparent', color: '#f87171' }} onClick={onBorrar}>Borrar entrega</button>
+            {/* 5-dic-2026 (gax): con algo ya cargado en Shopify no se borra la entrega ni se libera lo cargado (se volvía a sumar). */}
+            {Object.keys(cargas).length
+              ? <span style={{ fontSize: '0.8rem', opacity: 0.6 }} title="Para no volver a cargar en Shopify lo que ya se sumó.">Con artículos cargados en Shopify no se puede borrar</span>
+              : <button style={{ ...botonChico, background: 'transparent', color: '#f87171' }} onClick={onBorrar}>Borrar entrega</button>}
           </div>
         </div>
       )}

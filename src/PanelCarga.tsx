@@ -8,7 +8,7 @@
 // ============================================================================
 import { useState, type CSSProperties } from 'react';
 import { fmt } from './utils/controlFacturas';
-import { bajaConMargen, fotosFaltantes, leerPrecio, precioAEscribir, sugeridoBaja, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type ModoVenta, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
+import { bajaConMargen, fotosFaltantes, leerPrecio, precioAEscribir, sugeridoBaja, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type ModoVenta, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type TalleBloqueado, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
 import { margenPct } from './utils/margen';
 import { ordenesQueSalen, textoNoEntraron, type OrdenQueSale } from './utils/cargaId';
 import { Copiar } from './EntregasPartes';
@@ -213,8 +213,9 @@ function FilaCarga({ it, eleccion, onElegir, onModoVenta, onCantidad, onTabla, o
         <div style={{ marginTop: 4, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <span style={{ opacity: 0.8 }}>Llegó para cargar{it.pack && it.pack.unidades > 1 ? ' (en unidades)' : ''}:</span>
           {it.talles.map((t) => <span key={t.talle} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-            <CantidadTalle talle={t.talle} cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} />
-            {onTalleId && t.enShopify?.length && t.cantidad > 0 ? <TalleShopify talle={t.talle} destino={t.destino ?? ''} manual={!!t.destinoManual} problema={t.problema}
+            {t.yaCargado ? <YaCargado talle={t.talle} y={t.yaCargado} />
+              : <CantidadTalle talle={t.talle} cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} />}
+            {onTalleId && t.enShopify?.length && t.cantidad > 0 && !t.yaCargado ? <TalleShopify talle={t.talle} destino={t.destino ?? ''} manual={!!t.destinoManual} problema={t.problema}
               opciones={t.enShopify} disabled={ocupado} onCambio={(d) => onTalleId(t.talle, d)} /> : null}
           </span>)}
           {onPack && !it.pack && !packAbierto && <button style={{ ...enlace, fontSize: '0.8rem', opacity: 0.85 }} disabled={ocupado}
@@ -441,8 +442,9 @@ function TallesFilas({ it, a, ocupado, onCantidad, onDestino, onSku, onQuitarTal
           <tbody>{(it.talles ?? []).map((t) => (
             <tr key={t.talle}>
               <td style={td}><strong>{t.talle}</strong></td>
-              <td style={td}><CantidadTalle talle={t.talle} sinTalle cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} /></td>
-              <td style={td}>{t.destino !== undefined
+              <td style={td}>{t.yaCargado ? <YaCargado talle={t.talle} sinTalle y={t.yaCargado} />
+                : <CantidadTalle talle={t.talle} sinTalle cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} />}</td>
+              <td style={td}>{t.yaCargado ? (t.destino || '—') : t.destino !== undefined
                 ? <DestinoTalle talle={t.talle} sinEtiqueta destino={t.destino} manual={!!t.destinoManual} nuevo={!!t.nuevo} renombra={t.renombra} disabled={ocupado} onCambio={(d) => onDestino(t.talle, d)} />
                 : '—'}</td>
               <td style={td}>{t.sku === undefined ? '—'
@@ -652,6 +654,22 @@ function TalleShopify({ talle, destino, manual, problema, opciones, disabled, on
       {manual && <span style={{ fontSize: '0.72rem', color: AMARILLO }}>(a mano)</span>}
       {!destino && problema && <span style={{ fontSize: '0.72rem', color: NARANJA }}>{problema}</span>}
     </label>
+  );
+}
+
+/**
+ * Un talle que ya se cargó antes de liberar la marca (5-dic-2026, gax: «que no se pueda cargar la variante porque ya
+ * se cargó… no me gusta que te deje editar las cantidades»): candado, sin casillero.
+ */
+function YaCargado({ talle, y, sinTalle }: { talle: string; y: TalleBloqueado; sinTalle?: boolean }) {
+  const texto = y.dudosa ? `no se sabe si se cargó ×${y.cargado}` : `ya cargado ×${y.cargado}`;
+  return (
+    <span title={y.dudosa ? 'En la carga anterior no se supo si se sumó: mirá en Shopify y, si no quedó, cargalo a mano en Shopify' : 'Ya se sumó en Shopify: no se puede volver a cargar'}
+      style={{ display: 'inline-flex', gap: 6, alignItems: 'center', padding: '2px 8px', borderRadius: 6, background: 'rgba(148,163,184,0.15)', border: '1px solid rgba(148,163,184,0.35)', color: '#cbd5e1' }}>
+      {!sinTalle && <strong>{talle}</strong>}
+      <span>🔒 {texto}{y.cuando ? ` el ${y.cuando}` : ''}</span>
+      {y.queda > 0 && <span style={{ color: 'white' }}>· quedan {y.queda} para cargar</span>}
+    </span>
   );
 }
 
