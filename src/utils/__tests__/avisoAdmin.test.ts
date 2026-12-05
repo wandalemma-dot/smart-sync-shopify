@@ -1,6 +1,6 @@
 // Aviso de carga a administración y comentario en Trello (16-nov-2026, gax).
 import { describe, expect, it } from 'vitest';
-import { comentarioTrello, conCargasAnteriores, conLoCargado, diaArgentina, fechaCorta, fechaIngreso, filaPlanilla, filaPlanillaFamily, observacionesPlanilla, proveedorPlanilla, resultadosGuardados, textoAvisoAdmin } from '../avisoAdmin';
+import { comentarioTrello, conCargasAnteriores, conLoCargado, diaArgentina, fechaCorta, fechaIngreso, filaPlanilla, filaPlanillaFamily, observacionesPlanilla, proveedorPlanilla, resultadosGuardados, textoAvisoAdmin, textoAvisoAdminFamily } from '../avisoAdmin';
 import type { CargaFamily } from '../cargaFamily';
 import type { ResultadoCarga } from '../cargaFamily';
 import type { ResultadoFactura } from '../controlFacturas';
@@ -202,5 +202,34 @@ describe('Fecha de ingreso de la mercadería (21-nov-2026, gax)', () => {
   });
   it('Family / Ullua: la fila va con el día que entró', () => {
     expect(filaPlanillaFamily({ fecha: fechaIngreso({ fecha: '2026-11-11', subida: '2026-11-13T12:00:00.000Z' }).fecha, remito: '0001-00002716', hoy: '2026-11-16' }).fecha).toBe('13/11/26');
+  });
+});
+
+describe('Mail a administración de los marketplaces (4-dic-2026, gax: «tiene que estar para todos los proveedores por igual»)', () => {
+  const r = {
+    entrega: { id: 'E1', fecha: '2026-12-03', origen: 'foto', renglones: [], documento: { tipo: 'remito', numero: '0001-00000123', remito: '0001-00000123', total: 0 } },
+    remito: null, filas: [], extrasRemito: [], semaforo: 'ok', motivos: ['🆕 SV0200: nuevo'], unidades: 9, nuevos: 1, reposiciones: 0,
+  } as unknown as import('../controlFamily').ResultadoFamily;
+  const resultados: ResultadoCarga[] = [
+    { codigo: 'SV0200', estado: 'cargada', mensaje: '', detalle: { titulo: 'Zapatillas Servant Bones', sumados: [{ talle: '40', antes: null, suma: 2 }, { talle: '41', antes: 1, suma: 1 }], costos: [], pasadas: [], notas: [] } },
+    { codigo: 'SV0601', estado: 'parcial', mensaje: 'Falta el 44', detalle: { sumados: [{ talle: '42', antes: 0, suma: 3 }], costos: [], pasadas: [], notas: ['Falta el 44.'] } },
+  ];
+  it('dice qué remito, cuándo entró y se cargó, lo cargado y lo que quedó para revisar', () => {
+    const m = textoAvisoAdminFamily({ r, resultados, nombre: 'Servant', sucursal: 'HINDISTRI', hoy: '2026-12-04', ingreso: '2026-12-03' });
+    expect(m.asunto).toBe('Ingreso Servant OK - Remito 0001-00000123');
+    expect(m.cuerpo).toMatch(/mercadería de Servant: el remito 0001-00000123\./);
+    expect(m.cuerpo).toMatch(/Entró el 03\/12\/26 y se cargó en stock el 04\/12\/26\./);
+    expect(m.cuerpo).toMatch(/Se cargaron 6 u\. en HINDISTRI\./);
+    expect(m.cuerpo).toMatch(/• SV0200 Zapatillas Servant Bones: 3 u\. \(40 2, 41 1\)/);
+    expect(m.cuerpo).toMatch(/Para revisar:\n• SV0601: Falta el 44\./);
+    expect(m.cuerpo).not.toMatch(/🆕/);
+  });
+  it('con observaciones o factura (Ullua) lo dice en el asunto', () => {
+    const conFactura = { ...r, semaforo: 'observaciones', motivos: ['⚠️ El costo de Shopify no es el de este papel.'],
+      entrega: { ...r.entrega, documento: { tipo: 'factura', numero: '0002-00000456', remito: '0001-00000999', total: 121000 } } } as typeof r;
+    const m = textoAvisoAdminFamily({ r: conFactura, resultados, nombre: 'Ullua', sucursal: 'ULLUA', hoy: '2026-12-04' });
+    expect(m.asunto).toBe('Ingreso Ullua - Factura 0002-00000456 (con observaciones)');
+    expect(m.cuerpo).toMatch(/la factura 0002-00000456 \(remito 0001-00000999\) por \$ ?121\.000/);
+    expect(m.cuerpo).toMatch(/Observaciones del control:\n• ⚠️ El costo de Shopify/);
   });
 });

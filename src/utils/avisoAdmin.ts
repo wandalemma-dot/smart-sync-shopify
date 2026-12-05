@@ -6,6 +6,7 @@
 import { pesos } from './avisoPrecio';
 import type { CargaFamily, ResultadoCarga } from './cargaFamily';
 import { claveCodigo, diferenciasInformativas, motivoInformativo, type ResultadoFactura } from './controlFacturas';
+import type { ResultadoFamily } from './controlFamily';
 
 /** 2026-11-10 → 10/11/26, como la planilla. */
 export const fechaCorta = (iso: string) => {
@@ -242,6 +243,44 @@ export function filaPlanillaFamily(o: { fecha: string; remito: string; hoy: stri
     fecha: fechaCorta(o.fecha), proveedor: o.proveedor ?? 'Familyarg', numero: factura || remito, factura: factura ? `FAC.OK - ${factura}` : '', remito,
     monto: o.monto && o.monto > 0 ? o.monto : null, observaciones: 'APP - ok', ok: true, carga: fechaCorta(o.hoy),
   };
+}
+
+/**
+ * Mail a administración de una entrega de marketplace (Family, Ullua, Reef, Servant) (4-dic-2026, gax: «con
+ * Servant no apareció… el mail de la carga realizada; eso tiene que estar para todos los proveedores por igual»).
+ * Como el de iD/Distrinando/Target, pero sin factura contra nota: el papel de la entrega (remito o factura),
+ * el día que entró y el que se cargó, lo cargado y lo que quedó para revisar. La app no lo envía.
+ */
+export function textoAvisoAdminFamily(o: {
+  r: ResultadoFamily; resultados: ResultadoCarga[]; nombre: string; sucursal: string; hoy: string; ingreso?: string;
+}): { asunto: string; cuerpo: string } {
+  const e = o.r.entrega;
+  const doc = e.documento;
+  const factura = doc?.tipo === 'factura' ? doc.numero.trim() : '';
+  const remito = ((doc ? doc.remito : o.r.remito?.numero) ?? '').trim();
+  const papel = factura ? `la factura ${factura}${remito ? ` (remito ${remito})` : ''}` : remito ? `el remito ${remito}` : `la entrega del ${fechaCorta(e.fecha)}`;
+  const total = doc?.total && doc.total > 0 ? ` por ${pesos(doc.total)}` : '';
+  const c = lineasCarga(o.resultados, o.sucursal);
+  const ok = o.r.semaforo === 'ok';
+  const avisos = o.r.motivos.filter((m) => !/^(🆕|🔁|✔|⏳|👟)/u.test(m)).slice(0, 6);
+  const entro = o.ingreso || '';
+  const cuando = !entro ? [] : [entro === o.hoy ? `Entró hoy, ${fechaCorta(entro)}, y se cargó en stock en el día.`
+    : `Entró el ${fechaCorta(entro)} y se cargó en stock el ${fechaCorta(o.hoy)}.`];
+  const asunto = `Ingreso ${o.nombre}${ok ? ' OK' : ''} - ${factura ? `Factura ${factura}` : remito ? `Remito ${remito}` : fechaCorta(e.fecha)}${ok ? '' : ' (con observaciones)'}`;
+  const cabeza = ['Hola,', '',
+    `Les informo que llegó y se cargó en stock la mercadería de ${o.nombre}: ${papel}${total}.`, ...cuando, '',
+    ...(ok ? ['Coincide con lo que llegó: OK.'] : avisos.length ? ['Observaciones del control:', ...avisos.map((m) => `• ${motivoInformativo(m)}`)] : []),
+    ...(ok || avisos.length ? [''] : []),
+    `Se cargaron ${c.sumadas} u. en ${o.sucursal}.`];
+  const pie = c.revisar.length ? ['', 'Para revisar:', ...c.revisar] : [];
+  const usadas: string[] = [];
+  let largo = [...cabeza, ...pie].join('\n').length;
+  for (const l of c.lineas) {
+    if (largo + l.length + 1 > MAX_CUERPO) break;
+    usadas.push(l); largo += l.length + 1;
+  }
+  if (usadas.length < c.lineas.length) usadas.push(`… y ${c.lineas.length - usadas.length} artículo(s) más.`);
+  return { asunto, cuerpo: [...cabeza, ...(usadas.length ? ['', 'Detalle:', ...usadas] : []), ...pie, '', 'Saludos.'].join('\n') };
 }
 
 /** Comentario para la tarjeta de Trello (sin saludo; Trello admite textos largos). */

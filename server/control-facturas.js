@@ -571,7 +571,7 @@ export async function aplicar(kv, body) {
     case 'borrarEntrega': {
       // Las marcas de carga en Shopify quedan: si se vuelve a subir la misma planilla, no se carga dos veces.
       const eid = id(body.id);
-      await kv([['HDEL', clave(prov, 'entregas'), eid], ['HDEL', clave(prov, 'remitos'), eid]]);
+      await kv([['HDEL', clave(prov, 'entregas'), eid], ['HDEL', clave(prov, 'remitos'), eid], ['HDEL', clave(prov, 'archivo'), eid]]);
       return { ok: true };
     }
     case 'reservarCarga': {
