@@ -310,3 +310,20 @@ describe('vista previa de la carga: foto del producto nuevo', () => {
     expect(html).toMatch(/0 nuevo|1 reposición/);
   });
 });
+
+describe('talle ya cargado antes de liberar la marca (5-dic-2026, gax)', () => {
+  it('muestra el candado y no deja editar la cantidad', () => {
+    const plan = {
+      entregaId: 'F-0016-00006539', locationId: 'loc', posId: null, avisos: [],
+      items: [{ codigo: '2510692', descripcion: 'Short', unidades: 4, firma: 'f', estado: 'listo', motivo: '',
+        talles: [{ talle: 'L', cantidad: 4, original: 4 }, { talle: 'XL', cantidad: 0, original: 2, yaCargado: { cargado: 2, queda: 0, cuando: '04/12', dudosa: false } }],
+        opciones: [{ clave: 'repo:1', etiqueta: 'Sumar', avisos: [], accion: { tipo: 'reposicion', productoId: 'p', titulo: 'Short', etiquetar: false,
+          lineas: [{ talle: 'L', inventoryItemId: 'i', actual: 0, suma: 4 }] } }] }],
+    } as unknown as PlanCarga;
+    const html = renderToStaticMarkup(<PanelCarga plan={plan} ocupado={false} onConfirmar={() => undefined} onCancelar={() => undefined}
+      sucursal="DEPOSITO MARTINEZ" explicacion="" sinTildar onCantidad={() => undefined} />);
+    expect(html).toMatch(/🔒 ya cargado ×2 el 04\/12/);
+    expect(html).toMatch(/aria-label="Cantidad talle L"/);
+    expect(html).not.toMatch(/aria-label="Cantidad talle XL"/);
+  });
+});

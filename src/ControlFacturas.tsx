@@ -29,7 +29,7 @@ import RegistroCargas from './RegistroCargas';
 import EnlacesRapidos from './EnlacesRapidos';
 import { Archivo, Copiar, Parte } from './EntregasPartes';
 import { NoEntraron, OrdenesQueSalen, PanelCarga } from './PanelCarga';
-import { accionesElegidas, avisoLiberar, ejecutarCargaFamily, restarYaSumado, resumenCarga, textoCarga, type CargaFamily, type YaSumado, type EleccionesCarga, type ModoVenta, type NoEntroCarga, type PlanCarga, type ResultadoCarga } from './utils/cargaFamily';
+import { accionesElegidas, avisoLiberar, ejecutarCargaFamily, restarYaSumado, bloquearYaSumado, resumenCarga, textoCarga, type CargaFamily, type YaSumado, type TalleBloqueado, type EleccionesCarga, type ModoVenta, type NoEntroCarga, type PlanCarga, type ResultadoCarga } from './utils/cargaFamily';
 import { ResultadosCarga } from './ResultadosCarga';
 import { AvisoMail as AvisoPrecio } from './AvisoMail';
 import { comentarioTrello, conCargasAnteriores, fechaIngreso, filaPlanilla, resultadosGuardados, textoAvisoAdmin } from './utils/avisoAdmin';
@@ -330,6 +330,8 @@ export default function ControlFacturas() {
     noEntraron?: NoEntroCarga[];
     /** Avisos de lo que ya se había sumado antes de liberar una marca (5-dic-2026). */
     avisosYa?: string[];
+    /** Talles ya cargados antes de liberar la marca: bloqueados (5-dic-2026, gax). */
+    bloqueos?: Map<string, Record<string, TalleBloqueado>>;
   } | null>(null);
   const listasRevisadas = useRef(new Set<Prov>());
   // Proveedor elegido ahora: una búsqueda o carga que termina después de cambiarlo no toca la pantalla.
@@ -891,7 +893,7 @@ export default function ControlFacturas() {
       if (p !== 'target' && d.yaSumado && Object.keys(d.yaSumado).some((k) => k.startsWith(`${r.factura.id}|`))) {
         const b = baseCarga.current;
         const ya = restarYaSumado(planDe(b), d.yaSumado);
-        for (const [c, x] of ya.cantidades) b.cantidades.set(c, x);
+        b.bloqueos = ya.bloqueos;
         b.avisosYa = ya.avisos;
       }
       rearmar();
@@ -907,11 +909,18 @@ export default function ControlFacturas() {
       for (const [c, x] of b.cantidades) if (x['u.'] !== undefined) cant.set(c, x['u.']);
       return { ...planCargaTarget(b.r, b.estado, b.cargas, cant, new Map(b.colores)), quitados: [...b.quitados] };
     }
+    // Lo ya cargado queda fijo: nunca se vuelve a sumar, aunque se haya escrito otra cantidad (5-dic-2026, gax).
+    for (const [c, x] of b.bloqueos ?? []) {
+      const fijas: Record<string, number> = {};
+      for (const [t, y] of Object.entries(x)) fijas[t] = y.queda;
+      b.cantidades.set(c, { ...(b.cantidades.get(c) ?? {}), ...fijas });
+    }
     const plan: PlanCarga = b.prov === 'distrinando'
       ? { ...planCargaDistrinando(b.r, b.estado, b.cargas, b.pedidos, new Map(b.tablas), new Map(b.cantidades), new Map(b.destinos), new Map(b.skus)), quitados: [...b.quitados] }
       : { ...planCargaId(b.r, b.estado, b.cargas, new Map(b.modos), new Map(b.cantidades), new Map(b.packs), new Map(b.tablas), new Map(b.destinos)), quitados: [...b.quitados],
         ...(b.noEntraron ? { noEntraron: b.noEntraron } : {}) };
-    return b.avisosYa?.length ? { ...plan, avisos: [...b.avisosYa, ...plan.avisos] } : plan;
+    const final = b.bloqueos?.size ? bloquearYaSumado(plan, b.bloqueos) : plan;
+    return b.avisosYa?.length ? { ...final, avisos: [...b.avisosYa, ...final.avisos] } : final;
   }
 
   /** Vuelve a armar la vista previa con lo elegido, sin volver a leer Shopify. */
@@ -932,7 +941,7 @@ export default function ControlFacturas() {
   /** Cantidad escrita a mano para un talle (12-nov-2026, gax): viene la del remito y se puede cambiar antes de confirmar. */
   function cantidadCarga(codigo: string, talle: string, n: number) {
     const b = baseCarga.current;
-    if (!b) return;
+    if (!b || b.bloqueos?.get(codigo)?.[talle]) return;
     b.cantidades.set(codigo, { ...(b.cantidades.get(codigo) ?? {}), [talle]: n });
     rearmar();
   }
