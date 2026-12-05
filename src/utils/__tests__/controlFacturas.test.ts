@@ -62,6 +62,19 @@ describe('control de facturas contra pedidos', () => {
     expect(f2.renglones[0].posibleDobleCobro).toBe(true);
   });
 
+  it('dos facturas del mismo día que se pasan de la nota: dice qué mirar, no acusa doble cobro sin más', () => {
+    const r = analizarFacturas([pA, pB], [
+      factura('1', '2026-10-21', [ren('X1', 9)]),
+      factura('2', '2026-10-21', [ren('X1', 4)]),
+    ]);
+    const f2 = r.facturas[1];
+    expect(f2.renglones[0].posibleDobleCobro).toBe(true);
+    const m = f2.motivos.find((x) => x.startsWith('DOBLE COBRO:'))!;
+    expect(m).toMatch(/también se facturó el mismo día en 0001-00000001 \(9\)/);
+    expect(m).toMatch(/si llegó con los dos remitos, mandaron 4 u\. de más/);
+    expect(m).not.toMatch(/como adelanto/);
+  });
+
   it('precio contra la lista DEL PEDIDO asignado, en ambos sentidos', () => {
     const r = analizarFacturas([pA, pB], [factura('1', '2026-10-21', [ren('Y9', 1, 55000), ren('ROJO', 2, 100000, 45)])]);
     const [y9, rojo] = r.facturas[0].renglones;
