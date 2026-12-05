@@ -136,13 +136,68 @@ export interface CargaFamily {
  * Aviso antes de liberar una marca (26-nov-2026, factura 0011-00140179: la Box Star quedó «parcial» con el L sumado,
  * se liberó, se volvió a cargar todo y el L se sumó dos veces). Dice qué talles ya se sumaron.
  */
-export function avisoLiberar(codigo: string, c: CargaFamily, texto: string): string {
-  if (c.estado === 'cargada') return `${codigo} figura como cargado en Shopify. Si liberás la marca, la app lo deja cargar OTRA VEZ (sumaría el stock dos veces). ¿Seguro?`;
+export function avisoLiberar(codigo: string, c: CargaFamily, texto: string, resta = false): string {
+  if (c.estado === 'cargada') {
+    return resta
+      ? `${codigo} figura como cargado en Shopify. Si liberás la marca, al volver a armar la carga la app deja restado lo que ya se sumó (y lo podés cambiar a mano). ¿Seguro?`
+      : `${codigo} figura como cargado en Shopify. Si liberás la marca, la app lo deja cargar OTRA VEZ (sumaría el stock dos veces). ¿Seguro?`;
+  }
   const ya = (c.detalle?.talles ?? []).filter((t) => t.cantidad > 0);
+  const lista = ya.map((t) => `${t.talle === 'TU' ? '' : `${t.talle} `}×${t.cantidad}`).join(', ');
+  // 5-dic-2026: en iD y Distrinando la app lo resta sola al volver a armar la carga (el aviso solo no alcanzó).
   const sumado = c.estado === 'parcial' && ya.length
-    ? `\n\nOJO: ya se sumó ${ya.map((t) => `${t.talle === 'TU' ? '' : `${t.talle} `}×${t.cantidad}`).join(', ')}. Si volvés a armar la carga, poné 0 en ${ya.length === 1 ? 'ese talle' : 'esos talles'} (o sacalos con «Sacar de la carga»), si no se suman otra vez.`
+    ? resta
+      ? `\n\nYa se sumó ${lista}. Al volver a armar la carga, la app lo deja restado para no sumarlo otra vez.`
+      : `\n\nOJO: ya se sumó ${lista}. Si volvés a armar la carga, poné 0 en ${ya.length === 1 ? 'ese talle' : 'esos talles'} (o sacalos con «Sacar de la carga»), si no se suman otra vez.`
     : '';
   return `${codigo}: ${texto}${sumado}\n\nAntes de liberar, mirá en Shopify si quedó cargado y corregilo a mano si hace falta. Si liberás, la app lo deja cargar de nuevo. ¿Liberar?`;
+}
+
+/** Lo que ya se había sumado en Shopify cuando se liberó a mano la marca de un artículo («{entrega}|{código}»). */
+export interface YaSumado { fecha?: string; estado?: CargaFamily['estado']; talles: { talle: string; cantidad: number }[] }
+
+/**
+ * Al volver a armar una carga después de liberar a mano una marca (5-dic-2026, gax: «¿se cargó dos veces? ¿cómo
+ * hacemos para que no pase?»; factura iD 0016-00006539: el short 2510692 quedó «parcial» con el XL ×2 sumado y el L
+ * sin cargar, se liberó, se volvió a cargar todo y el XL se sumó otra vez). Antes solo había un aviso al liberar; ahora
+ * lo que ya se sumó empieza RESTADO de lo que llegó: la cantidad a cargar arranca en lo que falta. Se compara por el
+ * talle de Shopify (el que guardó la carga anterior); si la persona escribe otra cantidad, manda lo escrito.
+ * Devuelve las cantidades a escribir (por talle del remito, como las de «✏️ Llegó para cargar») y los avisos.
+ */
+export function restarYaSumado(plan: PlanCarga, ya: Record<string, YaSumado> | undefined): { cantidades: Map<string, Record<string, number>>; avisos: string[] } {
+  const cantidades = new Map<string, Record<string, number>>();
+  const avisos: string[] = [];
+  const norm = (t: string) => String(t ?? '').trim().toUpperCase();
+  for (const it of plan.items) {
+    const y = ya?.[`${plan.entregaId}|${it.codigo}`];
+    if (!y || it.estado === 'cargado' || !it.talles?.length) continue;
+    const resta = new Map<string, number>();
+    for (const t of y.talles) if (t.cantidad > 0) resta.set(norm(t.talle), (resta.get(norm(t.talle)) ?? 0) + t.cantidad);
+    if (!resta.size) continue;
+    const escritas: Record<string, number> = {};
+    const hechas: string[] = [];
+    for (const t of it.talles) {
+      const k = norm(t.destino || t.talle);
+      const r = resta.get(k) ?? 0;
+      if (!r || t.original <= 0) continue;
+      const n = Math.min(r, t.original);
+      resta.set(k, r - n);
+      escritas[t.talle] = t.original - n;
+      hechas.push(`${t.destino && norm(t.destino) !== norm(t.talle) ? `${t.talle} (en Shopify ${t.destino})` : t.talle} ×${n}`);
+    }
+    // Día de Argentina (UTC-3), dd/mm.
+    const dia = y.fecha && Number.isFinite(Date.parse(y.fecha)) ? new Date(Date.parse(y.fecha) - 3 * 3600e3) : null;
+    const cuando = dia ? ` el ${String(dia.getUTCDate()).padStart(2, '0')}/${String(dia.getUTCMonth() + 1).padStart(2, '0')}` : '';
+    const sobra = [...resta].filter(([, n]) => n > 0).map(([t, n]) => `${t} ×${n}`);
+    if (hechas.length) {
+      cantidades.set(it.codigo, escritas);
+      avisos.push(y.estado === 'dudosa'
+        ? `${it.codigo}: en la carga anterior${cuando} no se supo si se sumó ${hechas.join(', ')}. Lo dejé restado para no sumarlo dos veces: mirá en Shopify y, si NO quedó, escribí la cantidad a mano.`
+        : `${it.codigo}: ya se sumó ${hechas.join(', ')} en la carga anterior${cuando} (antes de liberar la marca). Lo dejé restado para no sumarlo dos veces; si en Shopify no quedó, escribí la cantidad a mano.`);
+    }
+    if (sobra.length) avisos.push(`${it.codigo}: la carga anterior${cuando} sumó ${sobra.join(', ')} en talles que no están en esta carga. Revisalo en Shopify.`);
+  }
+  return { cantidades, avisos };
 }
 
 /** Productos parecidos por nombre (Family sin SKU ni etiqueta con el código). */

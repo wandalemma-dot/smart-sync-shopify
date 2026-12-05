@@ -199,6 +199,15 @@ const campoCarga = (body) => {
   if (!RE_COD_CARGA.test(cod)) throw new Error('Código inválido.');
   return `${id(body?.entregaId)}|${cod}`;
 };
+/** Suma dos listas de talles (por talle). */
+function sumarTalles(a, b) {
+  const m = new Map();
+  for (const t of [...(a || []), ...(b || [])]) {
+    const k = txt(t?.talle, 20);
+    m.set(k, (m.get(k) || 0) + num(t?.cantidad || 0));
+  }
+  return [...m].map(([talle, cantidad]) => ({ talle, cantidad }));
+}
 function limpiarDetalleCarga(d) {
   const x = d && typeof d === 'object' ? d : {};
   const out = {};
@@ -305,7 +314,7 @@ const parsear = (hash) => {
 export async function leerTodo(kv, prov) {
   // nollego: artículos sacados de la carga porque no llegaron; archivo: entregas dadas por cerradas o
   // vueltas a abrir a mano (14-nov-2026, gax: «que quede como en archivadas»).
-  const extra = CARGAN.includes(prov) ? [['HGETALL', clave(prov, 'cargas')], ['HGETALL', clave(prov, 'nollego')], ['HGETALL', clave(prov, 'archivo')]] : [];
+  const extra = CARGAN.includes(prov) ? [['HGETALL', clave(prov, 'cargas')], ['HGETALL', clave(prov, 'nollego')], ['HGETALL', clave(prov, 'archivo')], ['HGETALL', clave(prov, 'yasumado')]] : [];
   const res = await kv([
     ...TIPOS.map((t) => ['HGETALL', clave(prov, t)]), ['HGET', 'cf:config', prov], ['HGETALL', clave(prov, 'trello')],
     ['HGETALL', clave(prov, 'tarjetas')], ['HGET', 'cf:config', 'listasTrello'], ['HGET', 'cf:config', 'mailsAviso'], ['HGET', 'cf:config', 'mailsAdmin'], ...extra,
@@ -328,6 +337,8 @@ export async function leerTodo(kv, prov) {
     out.cargas = parsear(res[TIPOS.length + 6]);
     out.noLlego = parsear(res[TIPOS.length + 7]);
     out.archivo = parsear(res[TIPOS.length + 8]);
+    // Lo que ya se había sumado en Shopify cuando se liberó a mano una marca (5-dic-2026): ver «liberarCarga».
+    out.yaSumado = parsear(res[TIPOS.length + 9]);
   }
   if (prov === 'reef') {
     const [crudoLista] = await kv([['HGET', LISTA_REEF, 'actual']]);
@@ -589,16 +600,23 @@ export async function aplicar(kv, body) {
       const campo = campoCarga(body);
       if (!ESTADOS_CARGA.includes(body.estado)) throw new Error('Estado inválido.');
       const eid = campo.split('|')[0];
-      const [actual, entrega, remito] = await kv([['HGET', clave(prov, 'cargas'), campo], ['HGET', clave(prov, 'entregas'), eid], ['HGET', clave(prov, 'remitos'), eid]]);
+      const [actual, entrega, remito, ya] = await kv([['HGET', clave(prov, 'cargas'), campo], ['HGET', clave(prov, 'entregas'), eid], ['HGET', clave(prov, 'remitos'), eid], ['HGET', clave(prov, 'yasumado'), campo]]);
       const previa = json(actual);
       if (!previa) throw new Error('No encontré la marca de esa carga.');
       const hora = new Date().toISOString();
       const marca = { ...previa, estado: body.estado, fecha: hora, detalle: { ...(previa.detalle || {}), ...limpiarDetalleCarga(body.detalle) } };
+      // Lo sumado antes de liberar la marca vuelve a la marca nueva: así queda anotado TODO lo que se sumó de ese
+      // artículo (para el mail y para un próximo «liberar») y deja de restarse al armar la carga.
+      const antes = json(ya);
+      if (antes && Array.isArray(antes.talles) && antes.talles.length) {
+        marca.detalle = { ...marca.detalle, talles: sumarTalles(marca.detalle.talles || [], antes.talles), unidades: num(marca.detalle.unidades || 0) + antes.talles.reduce((s, t) => s + num(t.cantidad || 0), 0) };
+      }
       // Al registro va una sola vez: cuando la carga termina (de «en curso» a su resultado).
       const nueva = previa.estado === 'en curso' && !previa.registrado;
       if (nueva) marca.registrado = true;
       await kv([
         ['HSET', clave(prov, 'cargas'), campo, JSON.stringify(marca)],
+        ...(antes ? [['HDEL', clave(prov, 'yasumado'), campo]] : []),
         ...(nueva ? agregarAlRegistro(eventoRegistro({ tipo: 'carga', prov, campo, marca, entrega, remito, hora, estado: body.estado })) : []),
       ]);
       return { ok: true };
@@ -616,6 +634,17 @@ export async function aplicar(kv, body) {
       const [actual, entrega, remito] = await kv([['HGET', clave(prov, 'cargas'), campo], ['HGET', clave(prov, 'entregas'), eid], ['HGET', clave(prov, 'remitos'), eid]]);
       const previa = json(actual);
       const cmds = [['HDEL', clave(prov, 'cargas'), campo]];
+      // 5-dic-2026 (gax: «¿se cargó dos veces? ¿cómo hacemos para que no pase?»; factura 0016-00006539, el short
+      // 2510692 quedó «parcial» con el XL ×2 sumado y el L sin cargar; se liberó, se volvió a cargar todo y el XL se
+      // sumó otra vez). Lo que la marca dice que ya se sumó queda guardado: al volver a armar la carga, esos talles
+      // empiezan restados (la persona puede escribirlos a mano si en Shopify no quedaron).
+      const yaTalles = (previa?.detalle?.talles || []).filter((t) => num(t?.cantidad || 0) > 0);
+      if (previa && previa.estado !== 'en curso' && yaTalles.length) {
+        const [ya] = await kv([['HGET', clave(prov, 'yasumado'), campo]]);
+        const antes = json(ya);
+        const juntos = sumarTalles(antes?.talles || [], yaTalles);
+        cmds.push(['HSET', clave(prov, 'yasumado'), campo, JSON.stringify({ fecha: txt(previa.fecha, 40), estado: previa.estado, talles: talles(juntos) })]);
+      }
       if (previa) {
         const ev = eventoRegistro({ tipo: 'liberada', prov, campo, marca: previa, entrega, remito, hora: new Date().toISOString(), estado: previa.estado });
         cmds.push(...agregarAlRegistro({ ...ev, mensaje: txt(`Marca liberada a mano: la app deja cargar este artículo otra vez. Antes estaba «${previa.estado}».`, 600) }));

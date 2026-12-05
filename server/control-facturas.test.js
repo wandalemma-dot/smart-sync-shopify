@@ -256,6 +256,31 @@ describe('Registro de cargas en Shopify (11-nov-2026)', () => {
     expect((await leerRegistro(fn)).eventos).toHaveLength(2);
   });
 
+  it('liberar a mano una marca parcial guarda lo ya sumado; la carga siguiente lo vuelve a juntar en la marca (5-dic-2026)', async () => {
+    const { db, fn } = memoria();
+    const c = { proveedor: 'id', entregaId: 'F-0016-00006539', codigo: '2510692' };
+    await aplicar(fn, { ...c, accion: 'reservarCarga', firma: 'f' });
+    await aplicar(fn, { ...c, accion: 'terminarCarga', estado: 'parcial', detalle: { unidades: 2, talles: [{ talle: 'XL', cantidad: 2 }] } });
+    await aplicar(fn, { ...c, accion: 'liberarCarga', manual: true });
+    let t = await leerTodo(fn, 'id');
+    expect(t.cargas).toEqual({});
+    expect(t.yaSumado['F-0016-00006539|2510692']).toMatchObject({ estado: 'parcial', talles: [{ talle: 'XL', cantidad: 2 }] });
+    // La liberación automática (Shopify no escribió nada) no guarda nada nuevo.
+    await aplicar(fn, { ...c, accion: 'reservarCarga', firma: 'f' });
+    await aplicar(fn, { ...c, accion: 'liberarCarga' });
+    expect(Object.keys((await leerTodo(fn, 'id')).yaSumado)).toHaveLength(1);
+    // Se carga lo que faltaba: la marca nueva cuenta todo y lo guardado se borra.
+    await aplicar(fn, { ...c, accion: 'reservarCarga', firma: 'f' });
+    await aplicar(fn, { ...c, accion: 'terminarCarga', estado: 'cargada', detalle: { unidades: 4, talles: [{ talle: 'L', cantidad: 4 }] } });
+    t = await leerTodo(fn, 'id');
+    expect(t.yaSumado).toEqual({});
+    expect(t.cargas['F-0016-00006539|2510692'].detalle).toMatchObject({ unidades: 6, talles: [{ talle: 'L', cantidad: 4 }, { talle: 'XL', cantidad: 2 }] });
+    // Liberarla otra vez guarda todo lo sumado.
+    await aplicar(fn, { ...c, accion: 'liberarCarga', manual: true });
+    expect((await leerTodo(fn, 'id')).yaSumado['F-0016-00006539|2510692'].talles).toEqual([{ talle: 'L', cantidad: 4 }, { talle: 'XL', cantidad: 2 }]);
+    expect(db.has('cf:id:yasumado')).toBe(true);
+  });
+
   it('las cargas de antes del registro se arman con su marca: fecha y talles de la firma, remito de la entrega', async () => {
     const { db, fn } = await preparar();
     const vieja = { estado: 'cargada', fecha: '2026-11-11T19:20:58.000Z', firma: '2026-10-30|GSKPT23|10|L:2,M:2,S:1,XL:2,XXL:2,XXXL:1', detalle: { accion: 'alta', productoId: 'gid://shopify/Product/15571635142899', titulo: 'Pantalon Familyarg Garage', unidades: 10 } };

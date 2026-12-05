@@ -29,7 +29,7 @@ import RegistroCargas from './RegistroCargas';
 import EnlacesRapidos from './EnlacesRapidos';
 import { Archivo, Copiar, Parte } from './EntregasPartes';
 import { NoEntraron, OrdenesQueSalen, PanelCarga } from './PanelCarga';
-import { accionesElegidas, avisoLiberar, ejecutarCargaFamily, resumenCarga, textoCarga, type CargaFamily, type EleccionesCarga, type ModoVenta, type NoEntroCarga, type PlanCarga, type ResultadoCarga } from './utils/cargaFamily';
+import { accionesElegidas, avisoLiberar, ejecutarCargaFamily, restarYaSumado, resumenCarga, textoCarga, type CargaFamily, type YaSumado, type EleccionesCarga, type ModoVenta, type NoEntroCarga, type PlanCarga, type ResultadoCarga } from './utils/cargaFamily';
 import { ResultadosCarga } from './ResultadosCarga';
 import { AvisoMail as AvisoPrecio } from './AvisoMail';
 import { comentarioTrello, conCargasAnteriores, fechaIngreso, filaPlanilla, resultadosGuardados, textoAvisoAdmin } from './utils/avisoAdmin';
@@ -70,6 +70,8 @@ interface Datos {
   noLlego?: Record<string, { fecha?: string }>;
   /** Entregas dadas por cerradas o vueltas a abrir a mano (si no, se cierran solas al terminar la carga). */
   archivo?: Record<string, { estado: 'cerrada' | 'abierta'; fecha?: string }>;
+  /** Lo que ya se había sumado cuando se liberó a mano una marca: se resta al volver a armar la carga. */
+  yaSumado?: Record<string, YaSumado>;
 }
 /** Versión del lector de Excel de Trello. Subirla cuando cambie: los descartados se revisan de nuevo. */
 const LECTOR_TRELLO = 6; // 4: 12-nov-2026, una copia en una tarjeta de pendientes de una nota cargada desde otra lista; 5: lee el verde; 6: talles de un dígito
@@ -326,6 +328,8 @@ export default function ControlFacturas() {
     colores: Map<string, ColorTarget[]>;
     /** iD: lo pedido en las notas de esta entrega que no entró, con las ventas que lo esperan. */
     noEntraron?: NoEntroCarga[];
+    /** Avisos de lo que ya se había sumado antes de liberar una marca (5-dic-2026). */
+    avisosYa?: string[];
   } | null>(null);
   const listasRevisadas = useRef(new Set<Prov>());
   // Proveedor elegido ahora: una búsqueda o carga que termina después de cambiarlo no toca la pantalla.
@@ -883,26 +887,38 @@ export default function ControlFacturas() {
       const quitados = new Set(Object.keys(d.noLlego ?? {}).filter((k) => k.startsWith(`${r.factura.id}|`)).map((k) => k.slice(r.factura.id.length + 1)));
       baseCarga.current = { prov: p, r, estado, cargas: d.cargas ?? {}, modos: new Map(), cantidades: new Map(), pedidos: d.pedidos ?? [], tablas: new Map(), destinos: new Map(), skus: new Map(), quitados, packs: new Map(), colores: new Map(),
         ...(faltan.length ? { noEntraron: noEntraronId(faltan, estado) } : {}) };
+      // Lo ya sumado antes de liberar una marca empieza restado (5-dic-2026): no se suma dos veces.
+      if (p !== 'target' && d.yaSumado && Object.keys(d.yaSumado).some((k) => k.startsWith(`${r.factura.id}|`))) {
+        const b = baseCarga.current;
+        const ya = restarYaSumado(planDe(b), d.yaSumado);
+        for (const [c, x] of ya.cantidades) b.cantidades.set(c, x);
+        b.avisosYa = ya.avisos;
+      }
       rearmar();
     } catch (e) { if (sigue(p)) setAvisos([`No pude armar la carga: ${mensaje(e)} No se cargó nada.`]); }
     finally { setOcupado(''); }
+  }
+
+  /** La vista previa con lo elegido, sin volver a leer Shopify. */
+  function planDe(b: NonNullable<typeof baseCarga.current>): PlanCarga {
+    if (b.prov === 'target') {
+      // Target: sin talles; la cantidad escrita a mano va en «u.».
+      const cant = new Map<string, number>();
+      for (const [c, x] of b.cantidades) if (x['u.'] !== undefined) cant.set(c, x['u.']);
+      return { ...planCargaTarget(b.r, b.estado, b.cargas, cant, new Map(b.colores)), quitados: [...b.quitados] };
+    }
+    const plan: PlanCarga = b.prov === 'distrinando'
+      ? { ...planCargaDistrinando(b.r, b.estado, b.cargas, b.pedidos, new Map(b.tablas), new Map(b.cantidades), new Map(b.destinos), new Map(b.skus)), quitados: [...b.quitados] }
+      : { ...planCargaId(b.r, b.estado, b.cargas, new Map(b.modos), new Map(b.cantidades), new Map(b.packs), new Map(b.tablas), new Map(b.destinos)), quitados: [...b.quitados],
+        ...(b.noEntraron ? { noEntraron: b.noEntraron } : {}) };
+    return b.avisosYa?.length ? { ...plan, avisos: [...b.avisosYa, ...plan.avisos] } : plan;
   }
 
   /** Vuelve a armar la vista previa con lo elegido, sin volver a leer Shopify. */
   function rearmar() {
     const b = baseCarga.current;
     if (!b) return;
-    if (b.prov === 'target') {
-      // Target: sin talles; la cantidad escrita a mano va en «u.».
-      const cant = new Map<string, number>();
-      for (const [c, x] of b.cantidades) if (x['u.'] !== undefined) cant.set(c, x['u.']);
-      setPlanCarga({ ...planCargaTarget(b.r, b.estado, b.cargas, cant, new Map(b.colores)), quitados: [...b.quitados] });
-      return;
-    }
-    setPlanCarga(b.prov === 'distrinando'
-      ? { ...planCargaDistrinando(b.r, b.estado, b.cargas, b.pedidos, new Map(b.tablas), new Map(b.cantidades), new Map(b.destinos), new Map(b.skus)), quitados: [...b.quitados] }
-      : { ...planCargaId(b.r, b.estado, b.cargas, new Map(b.modos), new Map(b.cantidades), new Map(b.packs), new Map(b.tablas), new Map(b.destinos)), quitados: [...b.quitados],
-        ...(b.noEntraron ? { noEntraron: b.noEntraron } : {}) });
+    setPlanCarga(planDe(b));
   }
 
   /** Lo vendido en iD: separarlo (por defecto), cargarlo igual (si ya se separó antes) o cargarlo y pasar la venta a Martínez. */
@@ -1161,7 +1177,7 @@ export default function ControlFacturas() {
   }
 
   async function liberarCarga(entregaId: string, codigo: string, c: CargaFamily) {
-    const aviso = avisoLiberar(codigo, c, textoCarga(c));
+    const aviso = avisoLiberar(codigo, c, textoCarga(c), prov !== 'target');
     if (!confirm(aviso)) return;
     setPlanCarga(null);
     // manual: queda anotada en el registro de cargas.
