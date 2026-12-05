@@ -199,6 +199,17 @@ const campoCarga = (body) => {
   if (!RE_COD_CARGA.test(cod)) throw new Error('Código inválido.');
   return `${id(body?.entregaId)}|${cod}`;
 };
+/**
+ * 5-dic-2026 (gax: «que no te deje borrar la entrega si ya se cargó»): una entrega con algún artículo cargado (o
+ * cargándose) en Shopify no se borra, ni su remito. Borrarla y volver a subirla era una forma de cargar otra vez.
+ */
+async function sinCargas(kv, prov, eid) {
+  if (!CARGAN.includes(prov)) return;
+  const [todas] = await kv([['HGETALL', clave(prov, 'cargas')]]);
+  if (Object.keys(parsear(todas)).some((k) => k.startsWith(`${eid}|`))) {
+    throw new Error('Esta entrega ya tiene artículos cargados en Shopify: no se puede borrar (se volverían a cargar).');
+  }
+}
 /** Suma dos listas de talles (por talle). */
 function sumarTalles(a, b) {
   const m = new Map();
@@ -529,6 +540,7 @@ export async function aplicar(kv, body) {
     }
     case 'borrarFactura': {
       const fid = id(body.id);
+      await sinCargas(kv, prov, fid);
       await kv([['HDEL', clave(prov, 'facturas'), fid], ['HDEL', clave(prov, 'asignaciones'), fid], ['HDEL', clave(prov, 'recepciones'), fid], ['HDEL', clave(prov, 'remitos'), fid], ['HDEL', clave(prov, 'archivo'), fid]]);
       return { ok: true };
     }
@@ -553,6 +565,7 @@ export async function aplicar(kv, body) {
       return { ok: true };
     }
     case 'borrarRemito': {
+      await sinCargas(kv, prov, id(body.facturaId));
       await kv([['HDEL', clave(prov, 'remitos'), id(body.facturaId)]]);
       return { ok: true };
     }
@@ -582,6 +595,7 @@ export async function aplicar(kv, body) {
     case 'borrarEntrega': {
       // Las marcas de carga en Shopify quedan: si se vuelve a subir la misma planilla, no se carga dos veces.
       const eid = id(body.id);
+      await sinCargas(kv, prov, eid);
       await kv([['HDEL', clave(prov, 'entregas'), eid], ['HDEL', clave(prov, 'remitos'), eid], ['HDEL', clave(prov, 'archivo'), eid]]);
       return { ok: true };
     }

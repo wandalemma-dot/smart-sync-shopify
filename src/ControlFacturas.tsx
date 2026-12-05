@@ -1543,6 +1543,8 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
   const ingreso = fechaIngreso(f, r.remito);
   const enShopify = carga ? estadoCargaFactura(r, carga.cargas, carga.noLlego) : null;
   // Marcas que no terminaron bien (o quedaron «en curso» si se cerró la página): se revisan en Shopify y se liberan a mano.
+  // Algo de esta entrega ya está cargado (o se está cargando) en Shopify: no se borra la entrega ni el remito.
+  const hayCargas = !!carga && Object.keys(carga.cargas).some((k) => k.startsWith(`${f.id}|`));
   const aRevisar = carga ? Object.entries(carga.cargas).filter(([k, c]) => k.startsWith(`${f.id}|`) && c.estado !== 'cargada').map(([k, c]) => [k.slice(f.id.length + 1), c] as const) : [];
   const s = semaforoDe(r, naranja);
   const reclamo = reporteReclamo(r, nombrePedido);
@@ -1581,7 +1583,7 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
           {r.faltaRemito && <Archivo etiqueta="📷 Subir foto" accept="image/*" multiple disabled={ocupado} estilo={botonChico} onArchivos={onFotos} />}
           <button style={botonChico} onClick={() => (editando ? setEditando(false) : abrirEditor())}>{r.remito ? '✏️ Ver o corregir' : '✏️ Escribirlo'}</button>
           {r.remito && <Archivo etiqueta="📷 Volver a leer de la foto" accept="image/*" multiple disabled={ocupado} estilo={botonChico} onArchivos={(x) => { setEditando(false); onFotos(x); }} />}
-          {r.remito && <button style={{ ...botonChico, color: '#f87171' }} disabled={ocupado} title="Borra solo el remito de esta entrega (la factura, las notas y lo ya cargado en Shopify quedan). Después lo podés subir de nuevo."
+          {r.remito && !hayCargas && <button style={{ ...botonChico, color: '#f87171' }} disabled={ocupado} title="Borra solo el remito de esta entrega (la factura, las notas y lo ya cargado en Shopify quedan). Después lo podés subir de nuevo."
             onClick={() => { setEditando(false); onBorrarRemito(); }}>🗑️ Borrar remito</button>}
         </Parte>
         <Parte ok={!r.faltaNota && !r.notaFaltante && !r.codigosSinNota.length} titulo="Nota de pedido"
@@ -1743,11 +1745,10 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
                 onClick={onPlanilla}>📊 Corregir en la planilla</button>)}
             {reclamo && <Copiar etiqueta="📋 Texto de reclamo" texto={reclamo} />}
             <button style={botonChico} onClick={onDeposito}>📦 Checklist del depósito</button>
-            {carga && Object.entries(carga.cargas).filter(([k, c]) => k.startsWith(`${f.id}|`) && c.estado === 'cargada').map(([k, c]) => (
-              <button key={k} style={{ ...botonChico, background: 'transparent', opacity: 0.7 }} disabled={ocupado} title={textoCarga(c)}
-                onClick={() => carga.onLiberar(k.slice(f.id.length + 1), c)}>🔓 {k.slice(f.id.length + 1)}</button>
-            ))}
-            <button style={{ ...botonChico, background: 'transparent', color: '#f87171' }} onClick={onBorrar}>Borrar entrega</button>
+            {/* 5-dic-2026 (gax): con algo ya cargado en Shopify no se borra la entrega ni se libera lo cargado (se volvía a sumar). */}
+            {hayCargas
+              ? <span style={{ fontSize: '0.8rem', opacity: 0.6 }} title="Para no volver a cargar en Shopify lo que ya se sumó.">Con artículos cargados en Shopify no se puede borrar</span>
+              : <button style={{ ...botonChico, background: 'transparent', color: '#f87171' }} onClick={onBorrar}>Borrar entrega</button>}
           </div>
         </div>
       )}

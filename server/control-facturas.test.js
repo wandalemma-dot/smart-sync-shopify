@@ -138,10 +138,13 @@ describe('Family: entregas sin factura (11-nov-2026)', () => {
     let t = await leerTodo(fn, 'family');
     expect(t.cargas['E-2026-10-30-x|SHBSPEC']).toMatchObject({ estado: 'cargada', detalle: { accion: 'alta', productoId: 'gid://shopify/Product/77', unidades: 20, titulo: 'Bermuda Short Familyarg Spectrum' } });
     expect(t.cargas['E-2026-10-30-x|SHBSPEC'].detalle.productoFalso).toBeUndefined();
-    await aplicar(fn, { proveedor: 'family', accion: 'borrarEntrega', id: base.entregaId });
+    // 5-dic-2026 (gax): con algo cargado en Shopify la entrega no se borra (ni su remito).
+    await expect(aplicar(fn, { proveedor: 'family', accion: 'borrarEntrega', id: base.entregaId })).rejects.toThrow(/ya tiene artículos cargados en Shopify/);
+    await expect(aplicar(fn, { proveedor: 'family', accion: 'borrarRemito', facturaId: base.entregaId })).rejects.toThrow(/no se puede borrar/);
     t = await leerTodo(fn, 'family');
     expect(Object.keys(t.cargas)).toEqual(['E-2026-10-30-x|SHBSPEC']);
     await aplicar(fn, { ...base, accion: 'liberarCarga' });
+    await aplicar(fn, { proveedor: 'family', accion: 'borrarEntrega', id: base.entregaId });
     expect((await leerTodo(fn, 'family')).cargas).toEqual({});
     // Validaciones: estado, código, proveedor, y no se termina una carga que no se reservó.
     await expect(aplicar(fn, { ...base, accion: 'terminarCarga', estado: 'cargada' })).rejects.toThrow(/No encontré la marca/);
@@ -226,7 +229,7 @@ describe('Registro de cargas en Shopify (11-nov-2026)', () => {
     await aplicar(fn, { ...c, accion: 'terminarCarga', estado: 'cargada', detalle: { productoId: 'gid://shopify/Product/5', unidades: 8, talles: [{ talle: 'S', cantidad: 1 }, { talle: 'XXL', cantidad: 1 }], mensaje: 'Creado' } });
     // Un segundo «terminar» (reintento) no la anota dos veces.
     await aplicar(fn, { ...c, accion: 'terminarCarga', estado: 'cargada', detalle: {} });
-    await aplicar(fn, { proveedor: 'family', accion: 'borrarEntrega', id: entrega.id });
+    await expect(aplicar(fn, { proveedor: 'family', accion: 'borrarEntrega', id: entrega.id })).rejects.toThrow(/no se puede borrar/);
     const { eventos, completo } = await leerRegistro(fn);
     expect(completo).toBe(true);
     expect(eventos).toHaveLength(1);
@@ -254,6 +257,17 @@ describe('Registro de cargas en Shopify (11-nov-2026)', () => {
     // Liberar a mano algo que ya no tiene marca no inventa un evento.
     await aplicar(fn, { ...base, codigo: 'BFRMCSD15', accion: 'liberarCarga', manual: true });
     expect((await leerRegistro(fn)).eventos).toHaveLength(2);
+  });
+
+  it('una factura de iD con algo cargado no se borra, ni su remito; las de otras facturas sí (5-dic-2026)', async () => {
+    const { fn } = memoria();
+    await aplicar(fn, { proveedor: 'id', accion: 'guardarRemito', facturaId: 'F-0016-00006539', remito: { renglones: [] } });
+    await aplicar(fn, { proveedor: 'id', accion: 'reservarCarga', entregaId: 'F-0016-00006539', codigo: '2510692', firma: 'f' });
+    await expect(aplicar(fn, { proveedor: 'id', accion: 'borrarFactura', id: 'F-0016-00006539' })).rejects.toThrow(/no se puede borrar/);
+    await expect(aplicar(fn, { proveedor: 'id', accion: 'borrarRemito', facturaId: 'F-0016-00006539' })).rejects.toThrow(/no se puede borrar/);
+    expect(Object.keys((await leerTodo(fn, 'id')).remitos)).toEqual(['F-0016-00006539']);
+    // Otra factura (aunque el id empiece igual) se borra.
+    await aplicar(fn, { proveedor: 'id', accion: 'borrarFactura', id: 'F-0016-0000653' });
   });
 
   it('liberar a mano una marca parcial guarda lo ya sumado; la carga siguiente lo vuelve a juntar en la marca (5-dic-2026)', async () => {
