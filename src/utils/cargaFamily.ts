@@ -136,13 +136,101 @@ export interface CargaFamily {
  * Aviso antes de liberar una marca (26-nov-2026, factura 0011-00140179: la Box Star quedó «parcial» con el L sumado,
  * se liberó, se volvió a cargar todo y el L se sumó dos veces). Dice qué talles ya se sumaron.
  */
-export function avisoLiberar(codigo: string, c: CargaFamily, texto: string): string {
-  if (c.estado === 'cargada') return `${codigo} figura como cargado en Shopify. Si liberás la marca, la app lo deja cargar OTRA VEZ (sumaría el stock dos veces). ¿Seguro?`;
+export function avisoLiberar(codigo: string, c: CargaFamily, texto: string, resta = false): string {
+  if (c.estado === 'cargada') {
+    return resta
+      ? `${codigo} figura como cargado en Shopify. Si liberás la marca, al volver a armar la carga la app deja restado lo que ya se sumó (y lo podés cambiar a mano). ¿Seguro?`
+      : `${codigo} figura como cargado en Shopify. Si liberás la marca, la app lo deja cargar OTRA VEZ (sumaría el stock dos veces). ¿Seguro?`;
+  }
   const ya = (c.detalle?.talles ?? []).filter((t) => t.cantidad > 0);
+  const lista = ya.map((t) => `${t.talle === 'TU' ? '' : `${t.talle} `}×${t.cantidad}`).join(', ');
+  // 5-dic-2026: en iD y Distrinando la app lo resta sola al volver a armar la carga (el aviso solo no alcanzó).
   const sumado = c.estado === 'parcial' && ya.length
-    ? `\n\nOJO: ya se sumó ${ya.map((t) => `${t.talle === 'TU' ? '' : `${t.talle} `}×${t.cantidad}`).join(', ')}. Si volvés a armar la carga, poné 0 en ${ya.length === 1 ? 'ese talle' : 'esos talles'} (o sacalos con «Sacar de la carga»), si no se suman otra vez.`
+    ? resta
+      ? `\n\nYa se sumó ${lista}. Al volver a armar la carga, eso queda bloqueado: no se puede cargar otra vez.`
+      : `\n\nOJO: ya se sumó ${lista}. Si volvés a armar la carga, poné 0 en ${ya.length === 1 ? 'ese talle' : 'esos talles'} (o sacalos con «Sacar de la carga»), si no se suman otra vez.`
     : '';
   return `${codigo}: ${texto}${sumado}\n\nAntes de liberar, mirá en Shopify si quedó cargado y corregilo a mano si hace falta. Si liberás, la app lo deja cargar de nuevo. ¿Liberar?`;
+}
+
+/** Lo que ya se había sumado en Shopify cuando se liberó a mano la marca de un artículo («{entrega}|{código}»). */
+export interface YaSumado { fecha?: string; estado?: CargaFamily['estado']; talles: { talle: string; cantidad: number }[] }
+
+/** Un talle que ya se cargó antes de liberar la marca: queda bloqueado (5-dic-2026, gax). */
+export interface TalleBloqueado { cargado: number; queda: number; cuando: string; dudosa: boolean }
+
+/**
+ * Al volver a armar una carga después de liberar a mano una marca (5-dic-2026, gax: «¿se cargó dos veces? ¿cómo
+ * hacemos para que no pase?»; factura iD 0016-00006539: el short 2510692 quedó «parcial» con el XL ×2 sumado y el L
+ * sin cargar, se liberó, se volvió a cargar todo y el XL se sumó otra vez). Lo que ya se sumó queda BLOQUEADO: no se
+ * puede volver a cargar ni editar su cantidad (gax: «no quiero que se pueda cargar la variante porque ya se cargó… ni
+ * que te deje editar las cantidades»). Se compara por el talle de Shopify (el que guardó la carga anterior).
+ * Devuelve, por artículo y talle del remito, lo que se cargó y lo que queda (fijo), y los avisos.
+ */
+export function restarYaSumado(plan: PlanCarga, ya: Record<string, YaSumado> | undefined): {
+  cantidades: Map<string, Record<string, number>>; bloqueos: Map<string, Record<string, TalleBloqueado>>; avisos: string[];
+} {
+  const cantidades = new Map<string, Record<string, number>>();
+  const bloqueos = new Map<string, Record<string, TalleBloqueado>>();
+  const avisos: string[] = [];
+  const norm = (t: string) => String(t ?? '').trim().toUpperCase();
+  for (const it of plan.items) {
+    const y = ya?.[`${plan.entregaId}|${it.codigo}`];
+    if (!y || it.estado === 'cargado' || !it.talles?.length) continue;
+    const resta = new Map<string, number>();
+    for (const t of y.talles) if (t.cantidad > 0) resta.set(norm(t.talle), (resta.get(norm(t.talle)) ?? 0) + t.cantidad);
+    if (!resta.size) continue;
+    // Día de Argentina (UTC-3), dd/mm.
+    const dia = y.fecha && Number.isFinite(Date.parse(y.fecha)) ? new Date(Date.parse(y.fecha) - 3 * 3600e3) : null;
+    const fecha = dia ? `${String(dia.getUTCDate()).padStart(2, '0')}/${String(dia.getUTCMonth() + 1).padStart(2, '0')}` : '';
+    const cuando = fecha ? ` el ${fecha}` : '';
+    const dudosa = y.estado === 'dudosa';
+    const escritas: Record<string, number> = {};
+    const fijos: Record<string, TalleBloqueado> = {};
+    const hechas: string[] = [];
+    for (const t of it.talles) {
+      const k = norm(t.destino || t.talle);
+      const r = resta.get(k) ?? 0;
+      if (!r || t.original <= 0) continue;
+      const n = Math.min(r, t.original);
+      resta.set(k, r - n);
+      escritas[t.talle] = t.original - n;
+      fijos[t.talle] = { cargado: n, queda: t.original - n, cuando: fecha, dudosa };
+      hechas.push(`${t.destino && norm(t.destino) !== norm(t.talle) ? `${t.talle} (en Shopify ${t.destino})` : t.talle} ×${n}`);
+    }
+    const sobra = [...resta].filter(([, n]) => n > 0).map(([t, n]) => `${t} ×${n}`);
+    if (hechas.length) {
+      cantidades.set(it.codigo, escritas);
+      bloqueos.set(it.codigo, fijos);
+      avisos.push(dudosa
+        ? `${it.codigo}: en la carga anterior${cuando} no se supo si se sumó ${hechas.join(', ')}. Queda bloqueado: la app no lo vuelve a cargar. Mirá en Shopify y, si NO quedó, cargalo a mano en Shopify.`
+        : `${it.codigo}: ${hechas.join(', ')} ya se cargó${cuando}. Queda bloqueado: no se puede volver a cargar.`);
+    }
+    if (sobra.length) avisos.push(`${it.codigo}: la carga anterior${cuando} sumó ${sobra.join(', ')} en talles que no están en esta carga. Revisalo en Shopify.`);
+  }
+  return { cantidades, bloqueos, avisos };
+}
+
+/**
+ * Marca en la vista previa los talles ya cargados (no se editan) y, si ya se cargó todo lo que llegó del artículo,
+ * lo deja como cargado (sin casilla: no se puede volver a cargar).
+ */
+export function bloquearYaSumado(plan: PlanCarga, bloqueos: Map<string, Record<string, TalleBloqueado>>): PlanCarga {
+  if (!bloqueos.size) return plan;
+  return {
+    ...plan,
+    items: plan.items.map((it) => {
+      const b = bloqueos.get(it.codigo);
+      if (!b || !it.talles?.length) return it;
+      const talles = it.talles.map((t) => b[t.talle] ? { ...t, cantidad: b[t.talle].queda, yaCargado: b[t.talle] } : t);
+      const todo = it.estado !== 'cargado' && talles.every((t) => t.yaCargado ? t.yaCargado.queda === 0 : t.original <= 0);
+      if (!todo) return { ...it, talles };
+      const lista = talles.filter((t) => t.yaCargado).map((t) => `${t.talle} ×${t.yaCargado!.cargado}`).join(', ');
+      const cuando = talles.find((t) => t.yaCargado?.cuando)?.yaCargado?.cuando;
+      return { ...it, talles, estado: 'cargado', opciones: [],
+        motivo: `Ya se cargó todo lo que llegó (${lista}${cuando ? `, el ${cuando}` : ''}): no se puede volver a cargar.` };
+    }),
+  };
 }
 
 /** Productos parecidos por nombre (Family sin SKU ni etiqueta con el código). */
@@ -492,6 +580,8 @@ export interface ItemCarga {
     enShopify?: string[];
     /** iD: por qué el talle automático no sirve (no existe en Shopify, no está en la tabla…). */
     problema?: string;
+    /** Ya se cargó antes de liberar la marca (5-dic-2026): bloqueado, la cantidad no se edita. */
+    yaCargado?: TalleBloqueado;
   }[];
   /** Distrinando: tabla de talle del modelo. */
   tabla?: TablaItem;

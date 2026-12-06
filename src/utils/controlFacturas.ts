@@ -176,7 +176,7 @@ export interface ControlRenglon {
   /** El código no figura en NINGÚN pedido cargado: ¿falta cargar un pedido? */
   noEstaEnPedidos: boolean;
   /** Facturas anteriores que ya cubrieron este código (detalle del doble cobro). */
-  facturasPrevias: { factura: string; cantidad: number; adelanto: boolean }[];
+  facturasPrevias: { factura: string; cantidad: number; adelanto: boolean; fecha?: string }[];
   netoSinPedir: number;             // $ neto de lo facturado sin pedir
   conImpuestosSinPedir: number;     // con IVA y percepciones
   difPrecio: DiferenciaPrecio[];
@@ -636,7 +636,7 @@ export function analizarFacturas(
   const porId = new Map(pedidos.map((x) => [x.id, x]));
   const fechaPedido = new Map(pedidos.map((x) => [x.id, x.fecha]));
   const adelantados = new Set<string>(); // códigos con unidades adelantadas
-  const historial = new Map<string, { factura: string; cantidad: number; adelanto: boolean }[]>();
+  const historial = new Map<string, { factura: string; cantidad: number; adelanto: boolean; fecha?: string }[]>();
   // Talles pedidos que todavía no llegaron según los remitos (código → talle del pedido → unidades).
   const tallesLibres = new Map<string, Map<string, number>>();
   for (const [cod, grupos] of mapa) {
@@ -702,7 +702,7 @@ export function analizarFacturas(
       const sinPedir = resto;
       const facturasPrevias = [...(historial.get(cod) ?? [])];
       if (!historial.has(cod)) historial.set(cod, []);
-      historial.get(cod)!.push({ factura: f.numero || f.id, cantidad: r.cantidad, adelanto: asignaciones.some((a) => a.adelanto) });
+      historial.get(cod)!.push({ factura: f.numero || f.id, cantidad: r.cantidad, adelanto: asignaciones.some((a) => a.adelanto), fecha: f.fecha || '' });
       const netoSinPedir = c(neto(r.precioUnitario, r.bonificacion) * sinPedir);
       const totalCalc = c(neto(r.precioUnitario, r.bonificacion) * r.cantidad);
       const referencia = usados.length ? usados : grupos;
@@ -821,8 +821,14 @@ export function analizarFacturas(
     if (dobles.length) {
       criticas++;
       for (const r of dobles) {
-        const previas = r.facturasPrevias.filter((x) => x.adelanto).map((x) => `${x.factura} (${x.cantidad})`).join(', ');
-        motivos.push(`DOBLE COBRO: ${r.codigo} ya había sido facturado como adelanto en ${previas || 'una factura anterior'}.`);
+        const adelantos = r.facturasPrevias.filter((x) => x.adelanto);
+        const previas = adelantos.map((x) => `${x.factura} (${x.cantidad})`).join(', ');
+        // Dos facturas del mismo día: no se sabe cuál «adelantó»; se dice lo que pasó y qué mirar.
+        if (adelantos.length && f.fecha && adelantos.every((x) => x.fecha === f.fecha)) {
+          motivos.push(`DOBLE COBRO: ${r.codigo} también se facturó el mismo día en ${previas} y la nota no alcanza para las dos: si llegó con los dos remitos, mandaron ${r.sinPedir} u. de más (o falta una nota); si llegó una sola vez, lo cobraron dos veces.`);
+        } else {
+          motivos.push(`DOBLE COBRO: ${r.codigo} ya había sido facturado como adelanto en ${previas || 'una factura anterior'}.`);
+        }
       }
     }
     if (difMas > 0 && opciones.precioInforma) {

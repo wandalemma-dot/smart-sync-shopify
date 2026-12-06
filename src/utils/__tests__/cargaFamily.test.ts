@@ -1,6 +1,6 @@
 // Carga de las entregas de Family en Shopify (11-nov-2026, pedido de gax). Shopify SIMULADO: ninguna escritura real.
 import { describe, it, expect, vi } from 'vitest';
-import { avisoLiberar,
+import { avisoLiberar, restarYaSumado, bloquearYaSumado,
   candidatosPorNombre, cargasDeEntrega, costoFamily, esBrandCo, estadoShopifyEntrega, firmaCarga, leerEstadoCarga,
   noSeEjecuto, planCargaFamily, talleAlta, tituloFamily, type CargaFamily, type DepsCarga, type EstadoCarga, type PlanCarga, type ProductoCarga,
 } from '../cargaFamily';
@@ -180,6 +180,58 @@ describe('liberar una marca parcial (26-nov-2026)', () => {
     expect(a).toMatch(/ya se sumó L ×2.*poné 0 en ese talle/s);
     expect(avisoLiberar('X', { estado: 'dudosa', fecha: 'x', firma: 'x' }, 'dudosa')).not.toMatch(/ya se sumó/);
     expect(avisoLiberar('X', { estado: 'cargada', fecha: 'x', firma: 'x' }, '')).toMatch(/OTRA VEZ/);
+    // iD y Distrinando (5-dic-2026): la app lo resta sola.
+    expect(avisoLiberar('CTO0225001', c, 'parcial', true)).toMatch(/Ya se sumó L ×2.*queda bloqueado: no se puede cargar otra vez/s);
+    expect(avisoLiberar('X', { estado: 'cargada', fecha: 'x', firma: 'x' }, '', true)).not.toMatch(/OTRA VEZ/);
+  });
+});
+
+describe('volver a cargar después de liberar una marca: lo ya sumado queda bloqueado (5-dic-2026)', () => {
+  // Caso real: factura iD 0016-00006539, short 2510692. La primera carga sumó XL ×2 y falló el L; se liberó, se armó
+  // de nuevo y el XL se sumó otra vez.
+  const plan = (talles: { talle: string; cantidad: number; original: number; destino?: string }[]): PlanCarga => ({
+    entregaId: 'F-0016-00006539', locationId: 'loc', posId: null, avisos: [],
+    items: [{ codigo: '2510692', descripcion: 'Short', unidades: 6, firma: 'f', estado: 'listo', motivo: '', opciones: [], talles }],
+  });
+  it('resta por talle de Shopify y deja el resto para cargar', () => {
+    const r = restarYaSumado(plan([{ talle: 'L', cantidad: 4, original: 4 }, { talle: 'XL', cantidad: 2, original: 2 }]),
+      { 'F-0016-00006539|2510692': { fecha: '2026-12-04T19:32:51.000Z', estado: 'parcial', talles: [{ talle: 'XL', cantidad: 2 }] } });
+    expect(r.cantidades.get('2510692')).toEqual({ XL: 0 });
+    expect(r.bloqueos.get('2510692')).toEqual({ XL: { cargado: 2, queda: 0, cuando: '04/12', dudosa: false } });
+    expect(r.avisos[0]).toMatch(/2510692: XL ×2 ya se cargó el 04\/12\. Queda bloqueado: no se puede volver a cargar/);
+  });
+  it('en la vista previa el talle cargado queda con candado, aunque se haya escrito otra cantidad', () => {
+    const p = plan([{ talle: 'L', cantidad: 4, original: 4 }, { talle: 'XL', cantidad: 2, original: 2 }]);
+    const r = restarYaSumado(p, { 'F-0016-00006539|2510692': { fecha: '2026-12-04T19:32:51.000Z', estado: 'parcial', talles: [{ talle: 'XL', cantidad: 2 }] } });
+    const it = bloquearYaSumado(p, r.bloqueos).items[0];
+    expect(it.estado).toBe('listo');
+    expect(it.talles?.find((t) => t.talle === 'XL')).toMatchObject({ cantidad: 0, yaCargado: { cargado: 2, queda: 0 } });
+    expect(it.talles?.find((t) => t.talle === 'L')?.yaCargado).toBeUndefined();
+  });
+  it('si ya se cargó todo lo que llegó, el artículo no se puede volver a cargar', () => {
+    const p = plan([{ talle: 'L', cantidad: 4, original: 4 }, { talle: 'XL', cantidad: 2, original: 2 }]);
+    const r = restarYaSumado(p, { 'F-0016-00006539|2510692': { fecha: '2026-12-04T19:32:51.000Z', estado: 'parcial', talles: [{ talle: 'XL', cantidad: 2 }, { talle: 'L', cantidad: 4 }] } });
+    const it = bloquearYaSumado(p, r.bloqueos).items[0];
+    expect(it.estado).toBe('cargado');
+    expect(it.opciones).toEqual([]);
+    expect(it.motivo).toMatch(/Ya se cargó todo lo que llegó \(L ×4, XL ×2, el 04\/12\): no se puede volver a cargar/);
+  });
+  it('compara por el talle de Shopify (calzado), no por el del remito', () => {
+    const r = restarYaSumado(plan([{ talle: '045', cantidad: 3, original: 3, destino: '44' }, { talle: '046', cantidad: 2, original: 2, destino: '45' }]),
+      { 'F-0016-00006539|2510692': { estado: 'parcial', talles: [{ talle: '44', cantidad: 1 }, { talle: '47', cantidad: 1 }] } });
+    expect(r.cantidades.get('2510692')).toEqual({ '045': 2 });
+    expect(r.avisos.join(' ')).toMatch(/045 \(en Shopify 44\) ×1/);
+    expect(r.avisos.join(' ')).toMatch(/sumó 47 ×1 en talles que no están en esta carga/);
+  });
+  it('una carga dudosa también se resta, pero avisa que se revise', () => {
+    const r = restarYaSumado(plan([{ talle: 'M', cantidad: 2, original: 2 }]), { 'F-0016-00006539|2510692': { estado: 'dudosa', talles: [{ talle: 'M', cantidad: 2 }] } });
+    expect(r.cantidades.get('2510692')).toEqual({ M: 0 });
+    expect(r.bloqueos.get('2510692')?.M.dudosa).toBe(true);
+    expect(r.avisos[0]).toMatch(/no se supo si se sumó.*Queda bloqueado.*si NO quedó, cargalo a mano en Shopify/);
+  });
+  it('sin nada guardado, o de otra entrega, no cambia nada', () => {
+    expect(restarYaSumado(plan([{ talle: 'L', cantidad: 4, original: 4 }]), undefined).cantidades.size).toBe(0);
+    expect(restarYaSumado(plan([{ talle: 'L', cantidad: 4, original: 4 }]), { 'F-otra|2510692': { talles: [{ talle: 'L', cantidad: 4 }] } }).cantidades.size).toBe(0);
   });
 });
 
