@@ -141,6 +141,7 @@ describe('ejecutarSepararColores', () => {
     expect(stock.quantities).toEqual([{ inventoryItemId: 'gid://shopify/InventoryItem/1', locationId: LOC, quantity: 10, changeFromQuantity: 16 }]);
     expect(llamadas[1].v).toEqual({ product: { id: 'gid://shopify/Product/1', title: 'Gorra Reebok T3 Negro' } });
     expect(llamadas[2].v).toEqual({ productId: 'gid://shopify/Product/1', variants: [{ id: 'gid://shopify/ProductVariant/1', inventoryItem: { sku: '60028-NEGRO' } }] });
+    expect((llamadas[5].v.input as { tags: string[] }).tags).toContain('PENDIENTE DE FOTOS');
     const alta = llamadas[5].v.input as { title: string; variants: { price: string; inventoryItem: { sku: string; cost: string }; inventoryQuantities: { quantity: number; locationId: string }[] }[] };
     expect(alta.title).toBe('Gorra Reebok T3 Azul');
     expect(alta.variants[0]).toMatchObject({ price: '30300', inventoryItem: { sku: '60028-AZUL', cost: '12510' }, inventoryQuantities: [{ locationId: LOC, name: 'available', quantity: 6 }] });

@@ -20,6 +20,19 @@ export interface FotoProducto {
 /** Máximo de fotos por producto nuevo. */
 export const MAX_FOTOS_PRODUCTO = 6;
 
+/**
+ * Etiqueta de los productos que la app crea nuevos (7-dic-2026, gax: «que la app lo etiquete como producto
+ * pendiente de fotos… así yo puedo crear un modo y que esto nos avise por mail»). La foto que pide la carga es
+ * la del depósito; las fotos definitivas se cargan después y quien las cargue saca la etiqueta a mano.
+ */
+export const ETIQUETA_PENDIENTE_FOTOS = 'PENDIENTE DE FOTOS';
+
+/** Las etiquetas de un producto nuevo con «PENDIENTE DE FOTOS» al final, sin repetirla. */
+export function conPendienteDeFotos(etiquetas: readonly string[] | undefined): string[] {
+  const base = (etiquetas ?? []).filter((t) => t.trim().toUpperCase() !== ETIQUETA_PENDIENTE_FOTOS);
+  return [...base, ETIQUETA_PENDIENTE_FOTOS];
+}
+
 /** Las fotos para productSet (campo `files`). */
 export function archivosDeFotos(urls: string[] | undefined, alt: string): { originalSource: string; contentType: 'IMAGE'; alt: string }[] {
   return (urls ?? []).filter(Boolean).slice(0, MAX_FOTOS_PRODUCTO).map((u) => ({ originalSource: u, contentType: 'IMAGE', alt: alt.slice(0, 500) }));

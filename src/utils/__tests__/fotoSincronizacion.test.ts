@@ -34,6 +34,8 @@ describe('Sincronización: foto obligatoria al crear los nuevos', () => {
     const creados = graphql.mock.calls.filter((c) => String(c[0]).includes('productSet'));
     expect(creados).toHaveLength(1);
     expect(creados[0][1].input.files).toEqual([{ originalSource: FOTO, contentType: 'IMAGE', alt: 'Campera Converse Cons Zip Verde' }]);
+    // 7-dic-2026: todo producto nuevo sale con «PENDIENTE DE FOTOS» para el aviso y el circuito de fotos.
+    expect(creados[0][1].input.tags).toContain('PENDIENTE DE FOTOS');
   });
 
   it('sin ninguna foto no crea nada', async () => {

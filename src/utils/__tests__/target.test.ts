@@ -285,7 +285,7 @@ describe('carga de una entrega de Target', () => {
     expect(res.find((x) => x.codigo === '10001')?.estado).toBe('cargada');
     const input = llamadas.find((l) => l.q.includes('productSet'))!.v.input as Record<string, unknown>;
     expect(input).toMatchObject({
-      title: 'Riñonera Camping Alpine Skate', vendor: 'Alpine Skate', status: 'ACTIVE', tags: ['Target', '10001'],
+      title: 'Riñonera Camping Alpine Skate', vendor: 'Alpine Skate', status: 'ACTIVE', tags: ['Target', '10001', 'PENDIENTE DE FOTOS'],
       productOptions: [{ name: 'Title', values: [{ name: 'Default Title' }] }],
     });
     expect((input.variants as Record<string, unknown>[])[0]).toMatchObject({

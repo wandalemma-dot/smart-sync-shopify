@@ -18,6 +18,7 @@ import { confirmarCantidades, type Gql } from './confirmarStock';
 import { mismaSucursal } from './shopify';
 import { LOC_MARTINEZ_NOMBRE } from './syncLogic';
 import { colorDeSku, nombreColor, skuColorTarget, slugColor, type ColorTarget } from './cargaTarget';
+import { conPendienteDeFotos } from './fotosProducto';
 import { esDeTarget, ETIQUETA_TARGET, tipoTarget } from './target';
 
 /** Un producto de Target de ese código (el original sin color o uno ya separado). */
@@ -288,7 +289,7 @@ export async function ejecutarSepararColores(plan: PlanColores, grupo: GrupoColo
       if ((d?.productVariants?.nodes ?? []).some((n) => String(n.sku ?? '').toUpperCase() === p.sku.toUpperCase())) { faltan.push(`Ya hay un producto con el SKU ${p.sku}: no se creó «${p.titulo}». Sumale ${p.cantidad} u. a mano.`); continue; }
     } catch (e) { faltan.push(`${aMano} (no pude revisar Shopify: ${motivo(e)}).`); continue; }
     const input = {
-      title: p.titulo, vendor: p.vendor, status: 'ACTIVE', productType: p.productType, tags: p.etiquetas,
+      title: p.titulo, vendor: p.vendor, status: 'ACTIVE', productType: p.productType, tags: conPendienteDeFotos(p.etiquetas),
       productOptions: [{ name: 'Title', values: [{ name: 'Default Title' }] }],
       variants: [{
         optionValues: [{ optionName: 'Title', name: 'Default Title' }], price: String(p.precio),

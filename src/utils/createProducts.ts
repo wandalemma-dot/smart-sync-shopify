@@ -8,7 +8,7 @@
 
 import { shopifyGraphQL, mismaSucursal } from './shopify';
 import { STOCK_LOCATION, buildMatrixProducts } from './syncLogic';
-import { archivosDeFotos } from './fotosProducto';
+import { archivosDeFotos, conPendienteDeFotos } from './fotosProducto';
 import type { SyncResult, SyncConfig, MatrixProduct } from './syncLogic';
 
 const LOCATIONS_QUERY = `query { locations(first: 50) { edges { node { id name } } } }`;
@@ -95,7 +95,7 @@ function buildProductSetInput(p: MatrixProduct, locationId: string | null, fotos
       : [{ name: 'Title', values: [{ name: 'Default Title' }] }],
   };
   if (p.productType) input.productType = p.productType;
-  if (p.tags && p.tags.length) input.tags = p.tags;
+  input.tags = conPendienteDeFotos(p.tags);
   if (p.handle) input.handle = p.handle;
   // Foto obligatoria (4-dic-2026, gax): las fotos subidas en la pantalla van con el producto.
   if (fotos.length) input.files = archivosDeFotos(fotos, p.title);
