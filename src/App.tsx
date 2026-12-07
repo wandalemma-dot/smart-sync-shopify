@@ -12,9 +12,13 @@ import PedidoId from './PedidoId';
 import CrearArticulo from './CrearArticulo';
 import ControlFacturas from './ControlFacturas';
 
+
+// Pestañas escondidas por pedido de gax (7-dic-2026: «por el momento no la voy a usar»). El código sigue:
+// para volver a mostrarlas, sacarlas de esta lista.
+const PESTANAS_OCULTAS: readonly string[] = ['sync', 'pedido'];
 export default function App() {
   // Pestaña activa: sincronización (lo de siempre) o reposición (pedido a iD).
-  const [tab, setTab] = useState<'sync' | 'pedido' | 'reposicion' | 'crear' | 'remitos'>('sync');
+  const [tab, setTab] = useState<'sync' | 'pedido' | 'reposicion' | 'crear' | 'remitos'>('remitos');
   const [providerFile, setProviderFile] = useState<File | null>(null);
   const [reebokFiles, setReebokFiles] = useState<{ file: File; sheetName: string; sheets: string[] }[]>([]);
   const [readingFiles, setReadingFiles] = useState(false);
@@ -326,7 +330,7 @@ export default function App() {
 
       {/* ====== PESTAÑAS ====== */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '1.2rem' }}>
-        {([['sync', '🔄 Sincronización'], ['pedido', '📋 Armado de pedido iD'], ['reposicion', '📦 Reposición'], ['crear', '🆕 Crear artículo'], ['remitos', '🧾 Carga y control de entregas']] as const).map(([id, label]) => (
+        {([['sync', '🔄 Sincronización'], ['pedido', '📋 Armado de pedido iD'], ['reposicion', '📦 Reposición'], ['crear', '🆕 Crear artículo'], ['remitos', '🧾 Carga y control de entregas']] as const).filter(([id]) => !PESTANAS_OCULTAS.includes(id)).map(([id, label]) => (
           <button
             key={id}
             onClick={() => setTab(id)}

@@ -298,6 +298,8 @@ App web (React + Vite, deploy automático en Vercel desde `main`) con dos pesta�
 
 La app **lee Shopify en vivo**: no hace falta subir el CSV de productos.
 
+**Pestañas escondidas (7-dic-2026, gax: «por el momento no la voy a usar»):** «Sincronización» y «Armado de pedido iD» no se muestran; la app abre en «Carga y control de entregas». El código está igual: para volver a mostrarlas, sacarlas de `PESTANAS_OCULTAS` en `src/App.tsx`.
+
 ---
 
 ## 2. Cómo funciona el negocio (contexto imprescindible)
