@@ -26,7 +26,7 @@ import {
 import { mismaSucursal } from './shopify';
 import { confirmarCantidades } from './confirmarStock';
 import { ordenarTalles } from './ordenTalles.js';
-import { archivosDeFotos, claveColorFoto, type FotoProducto } from './fotosProducto';
+import { archivosDeFotos, claveColorFoto, conPendienteDeFotos, type FotoProducto } from './fotosProducto';
 
 export const SUCURSAL_FAMILY = 'FAMILYARG';
 export const VENDOR_FAMILY = 'Familyarg';
@@ -960,7 +960,7 @@ async function crearAlta(codigo: string, a: AltaFamily, plan: PlanCarga, deps: D
     vendor: a.vendor ?? VENDOR_FAMILY,
     status: 'ACTIVE',
     productType: a.productType,
-    tags: a.etiquetas,
+    tags: conPendienteDeFotos(a.etiquetas),
     productOptions: [{ name: a.opcion ?? 'Talle', values: a.variantes.map((v) => ({ name: v.talle })) }],
     variants: a.variantes.map((v) => ({
       optionValues: [{ optionName: a.opcion ?? 'Talle', name: v.talle }],

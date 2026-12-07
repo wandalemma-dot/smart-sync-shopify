@@ -58,6 +58,7 @@ describe('foto obligatoria en productos nuevos', () => {
     expect(res.mensaje).toMatch(/1 foto/);
     const input = llamadas.find((l) => l.q.includes('productSet'))!.v.input as Record<string, unknown>;
     expect(input.files).toEqual([{ originalSource: FOTO.url, contentType: 'IMAGE', alt: 'Remera SJ0200' }]);
+    expect((input.tags as string[]).at(-1)).toBe('PENDIENTE DE FOTOS');
   });
 
   it('sin foto no se llama a Shopify para crear', async () => {
@@ -83,5 +84,14 @@ describe('foto obligatoria en productos nuevos', () => {
     const acc = accionesElegidas(p, { 10001: todas });
     expect(acc.map((x) => x.color)).toEqual(['Negro', 'Blanco', 'Verde']);
     expect(acc[1].accion).toMatchObject({ titulo: 'Gorra Blanco', fotos: [FOTO2.url] });
+  });
+});
+
+describe('Etiqueta PENDIENTE DE FOTOS (7-dic-2026)', () => {
+  it('se agrega al final y no se repite', async () => {
+    const { conPendienteDeFotos } = await import('../fotosProducto');
+    expect(conPendienteDeFotos(['Target', '10001'])).toEqual(['Target', '10001', 'PENDIENTE DE FOTOS']);
+    expect(conPendienteDeFotos(['pendiente de fotos ', 'X'])).toEqual(['X', 'PENDIENTE DE FOTOS']);
+    expect(conPendienteDeFotos(undefined)).toEqual(['PENDIENTE DE FOTOS']);
   });
 });
