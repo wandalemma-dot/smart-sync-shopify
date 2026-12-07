@@ -293,7 +293,7 @@ App web (React + Vite, deploy automático en Vercel desde `main`) con dos pesta�
 |---|---|
 | **Sincronización** | Subís el archivo del proveedor → compara contra Shopify → actualiza stock, precios y crea productos nuevos. |
 | **Reposición** | Elegís Converse o Le Coq y la app lee de Shopify las **ventas de 15 y 3 días** por modelo y talle, con stock de **Martínez** e **iD**. **Solo lectura.** |
-| **Recuperar** | Recrea productos borrados a partir del texto de una transferencia vieja, **con el mismo SKU**, para que la transferencia vuelva a engancharse. |
+| **Crear artículo** | Crea un producto nuevo a mano (fotos, talles, precio, costo, stock, peso) ya categorizado: muestra en qué colecciones automáticas entra y se tildan las manuales. |
 | **Control de entregas** | Elegís el proveedor, subís la factura y las notas de pedido: controla que todo lo facturado esté pedido, sin pasarse y al mismo costo. **Solo lectura.** |
 
 La app **lee Shopify en vivo**: no hace falta subir el CSV de productos.
@@ -567,72 +567,35 @@ Código en `src/utils/ventasCsv.ts` + `src/Reposicion.tsx`.
   tanto en pantalla como en CSV. Separación visual entre modelos. El menor stock
   prioriza el modelo completo, nunca separa sus talles (pedido del 16-sep-2026).
 
-### 2.3 RECUPERAR productos borrados (transferencias viejas)
+### 2.3 CREAR ARTÍCULO (7-dic-2026, reemplaza a «Recuperar»)
 
-Wanda tiene transferencias viejas que apuntan a productos que ya borró, y para
-recibirlas el producto tiene que existir otra vez **con el mismo SKU**. Shopify
-no le deja exportar eso: lo único que puede hacer es **copiar el texto de la
-pantalla**, que viene de a tres líneas:
+Pedido de gax: «Armemos esta parte de recuperar, cambiémoslo por crear artículo… que el producto esté como ya
+categorizado… así puedo sacarle los accesos al stock al equipo y que solamente se pueda arreglar por app». La pestaña
+«♻️ Recuperar» (recrear productos borrados desde el texto de una transferencia vieja, con el mismo SKU) se quitó:
+`Recuperar.tsx`, `recrearProductos.ts` y `recrear.test.ts` vuelven desde el historial de git si se piden.
 
-```
-Bermuda Quiksilver Slim Basic Blue Azul Claro   <- título
-33                                              <- talle
-2221110009!20!33                                <- SKU
-```
+Pestaña «🆕 Crear artículo»: `src/CrearArticulo.tsx`, lógica `src/utils/crearArticulo.ts`, tests
+`crearArticulo.test.ts` y `crearArticuloPantalla.test.tsx`.
 
-Código en `src/utils/recrearProductos.ts` + `src/Recuperar.tsx`.
-
-> 🔴 **EL SKU MANDA Y VA TAL CUAL.** Es lo único que reengancha la transferencia.
-> Si se “normaliza” o se le saca algo, el trabajo no sirve para nada.
->
-> 🔴 **AGRUPAR POR CÓDIGO, NUNCA POR TÍTULO.** En el ejemplo real, *"Bermuda
-> Quiksilver Slim Basic Blue Azul Claro"* aparece con el código `2221110009`
-> (talle 33) **y** con el `2231110023` (talle 28): son dos temporadas distintas.
-> Agrupar por título los fusionaría en un producto solo.
-> El código es lo que va **antes del primer `!`**.
-
-> 🔴 **EL SKU SE RECONOCE POR CÓMO ES, NUNCA POR SU POSICIÓN.**
-> Se intentó leer de a 3 líneas fijas y **falló dos veces**: la cantidad de
-> líneas en blanco que copia Shopify es **variable** y el talle **a veces no
-> está**. De 8 productos leía 4, y corría los renglones (un producto quedaba
-> con el título del siguiente como talle).
->
-> **Y TAMPOCO SE PUEDE EXIGIR UN FORMATO FIJO.** Se intentó pedir MAYÚSCULAS y
-> volvió a fallar: los SKU de la tienda son un despelote. Todos estos son reales:
-> `2221110009!20!33` · `20BFLS1912$6` · `grid10E` · `UA220510A` · `016578Y` ·
-> `IFNX1J2CP4RR0IZ` · `7795456688744` · `01360100110E`.
-> Hay separadores **`!` y `$`**, hay **minúsculas**, y los largos van de 6 a 16.
-> Cuando uno no se reconoce, **el título se come el producto siguiente entero**
-> («Bermuda Gotcha Basic Niño Negro 10 GKS20600$10 Bermuda Quiksilver Spikas
-> Niño Azul» quedó como un solo título).
->
-> `esSku()` se queda con lo único que cumplen TODOS y ninguna otra línea:
-> **sin espacios** (los títulos tienen) · **con al menos un número**
-> (`Izquierdo`, `M` no tienen) · **largo ≥ 5 o con separador** (`33`, `10`, `16`
-> son talles).
-> 🛡 El test los recorre uno por uno con `it.each`: si aparece un formato nuevo,
-> se agrega ahí.
-
-**Cómo se arma cada producto:** se acumulan líneas hasta encontrar un SKU. Si la
-última línea antes del SKU es **una sola palabra**, es el talle (`Izquierdo`,
-`33`, `M`); si tiene espacios, es parte del título y el producto va **sin talle**.
-
-> 🔴 **SE AGRUPA POR TÍTULO, NO POR CÓDIGO.**
-> En Shopify la *«Bolsa De Dormir Montagne Tenorio Pro Rojo»* es **un** producto
-> con dos variantes, Izquierdo y Derecho, y cada una tiene su propio SKU
-> (`IFNX1J2CP4RR0IZ` / `IFNX1J2CP4RR0DE`). Agrupar por código las habría
-> partido en dos productos.
-> **Excepción:** si dentro del mismo título se repite un talle, son dos
-> productos distintos — Shopify no acepta dos variantes con el mismo valor de
-> opción. Los SKU se conservan siempre, que es lo único que importa.
-
-- **Sin talle → SIN VARIANTE** (pedido de Wanda). Se crea con la opción por
-  defecto de Shopify (`Title` / `Default Title`). Cuenta como sin talle si la
-  línea está vacía o dice `U`/`TU`/`ÚNICO`.
-- **Los tres formatos de SKU** valen: `2221110009!20!33` (código!color!talle) ·
-  `13225058!U` (código!talle) · `IFNX1J2CP4RR0IZ` y `7795456688744` (sin `!`).
-
-🛡 Tests en `src/utils/__tests__/recrear.test.ts`, con el texto real de Wanda.
+- **Datos:** tipo (lista `TIPOS`: calzado, ropa y accesorios; cada uno con su tipo de Shopify, grupo de talles y peso
+  sugerido), marca (con las que ya existen), modelo, para quién (Hombre / Mujer / Niño / Niña / Unisex), color,
+  código (SKU y etiqueta), talles con su cantidad, precio, costo con centavos, peso, sucursal (por defecto DEPOSITO
+  MARTINEZ) y foto obligatoria. Accesorios (gorra, mochila, medias…) = talle único, sin variantes («Default Title»).
+- **Nombre:** «Tipo Marca Modelo [Mujer|Niño|Niña] Color» (`armarTitulo`; Hombre y Unisex no llevan palabra), editable.
+  🔴 **El título arma las colecciones.** Medido el 7-dic-2026: 1.332 colecciones, 1.239 automáticas y 93 manuales; casi
+  todas las automáticas miran palabras del TÍTULO («Zapatillas», «Buzo», «Mujer», «Niño», la marca…), algunas una
+  etiqueta o el vendor. Las de hombre son las que NO dicen Mujer/Niño/Girl/Boys.
+- **SKU** `CÓDIGO-TALLE` (talle único: el código). Etiquetas: código, tipo, marca, las que se agreguen y
+  «PENDIENTE DE FOTOS» al final.
+- **Colecciones:** la app lee todas con sus reglas (`collections … ruleSet`, API 2024-04, solo lectura) y muestra en
+  cuáles automáticas entra (`entraEnColeccion`: título, tipo, vendor, etiqueta, precio, stock, talle; mayúsculas no
+  importan). Lo que no puede revisar (categoría, metacampos, peso) va como «no se sabe». Sugiere etiquetas que lo
+  suman a otra automática del mismo tipo/marca (nunca de promociones: sale, hot, black, cyber, años). Las manuales se
+  tildan: vienen tildadas solas las que son «Tipo» o «Tipo Para» (Buzos Hombre, Medias, Accesorios Mujer); el resto se
+  elige en «Ver todas las manuales». Se agregan al crear con `productSet` (campo `collections`).
+- **Crear:** con el tilde de revisado y una confirmación. Antes relee si ya hay un producto con esos SKU o el código
+  como etiqueta (si hay, no crea nada). `productSet` ACTIVO con stock en la sucursal elegida, costo, peso y fotos;
+  después se publica solo en Point of Sale (como el resto de las altas). Si Shopify no confirma, no reintenta.
 
 ### 2.2 LOS COSTOS VAN CON CENTAVOS — NUNCA REDONDEAR AL PESO
 
@@ -1140,6 +1103,7 @@ Solo lectura. No escribe en Shopify ni carga la web externa.
 api/shopify.js              Proxy a Shopify: token + lista blanca de mutaciones
 src/App.tsx                 Pestañas y toda la UI de Sincronización
 src/Reposicion.tsx          UI de la pestaña Reposición
+src/CrearArticulo.tsx        UI de la pestaña Crear artículo (lógica en utils/crearArticulo.ts)
 src/utils/
   syncLogic.ts              Núcleo: lee archivos, matchea, precios, talles, CSVs
   conversorTalles.ts        Motor de conversión de talles (NO simplificar)
@@ -1371,7 +1335,7 @@ encontraron así y no se habrían visto de otra forma.
 - Solo pide foto lo que la carga ya decidió crear, con la búsqueda de siempre de cada proveedor (código en SKU/etiquetas; Family, parecido por nombre a elección; Target, etiqueta «Target»). Reposiciones, talles nuevos de un producto que existe, colores de Target que ya existen y toda la carga de iD (no crea productos) NO piden foto, aunque el producto de Shopify no tenga foto.
 - Cada foto se sube apenas se elige: el navegador la achica (2048 px, JPG) y `api/foto-producto.js` + `server/fotos.js` la suben a un lugar temporal de Shopify (`stagedUploadsCreate`, resource IMAGE, POST, API 2026-07) y devuelven `resourceUrl`. Solo sesión humana y mismo origen (el bot no entra); solo JPG/PNG/WEBP verificados por sus primeros bytes, hasta ~3 MB; errores con mensajes fijos. Al confirmar, `productSet` crea el producto con `files` (originalSource = resourceUrl, contentType IMAGE, alt = título), hasta 6 fotos (`MAX_FOTOS_PRODUCTO`). Las fotos quedan solo en la pantalla: si se recarga la página hay que elegirlas de nuevo (lo temporal que no se usa lo borra Shopify).
 - **Sincronización → «Crear los nuevos» (gax: «iD sí puede llegar a crear productos nuevos… todos pueden llegar a crear»).** Vale para todas las marcas (iD crea sus productos nuevos desde acá). Cada producto tildado de la lista muestra «📷 Agregar foto» (`FotosAlta` compacto, `fotosNuevos` en `App.tsx`, por código). Un tildado sin foto no se crea: se avisa en naranja arriba de los botones y `createProducts` (7.º parámetro `fotos`, por `coditm`; `MatrixProduct.coditm`) lo saltea y dice «Sin foto, no se crearon: …». «Crear 1 de prueba» crea el primero tildado CON foto. Volver a analizar borra las fotos elegidas. El CSV de nuevos (matriz) no cambia (Shopify toma las fotos aparte). Tests `fotoSincronizacion.test.ts`; las pruebas viejas de altas por Sincronización usan `__tests__/fotosPruebaSync.ts`.
-- **Etiqueta «PENDIENTE DE FOTOS» (7-dic-2026, gax: «que la app lo etiquete como producto pendiente de fotos… así yo puedo crear un modo y que esto nos avise por mail»).** Todo producto que la app crea nuevo lleva al final la etiqueta `PENDIENTE DE FOTOS` (`ETIQUETA_PENDIENTE_FOTOS` / `conPendienteDeFotos` en `fotosProducto.ts`, sin repetirla): altas de la carga de entregas (`crearAlta`), «Crear los nuevos» de Sincronización (`createProducts`) y los colores nuevos de «Separar por colores» de Target (`coloresTarget.ts`). La foto obligatoria es la del depósito; las definitivas se cargan después y quien las carga saca la etiqueta a mano. El aviso por mail lo arma gax en Shopify (Flow), no la app. Reposiciones, talles nuevos de un producto que existe y «Recuperar» no la llevan. No etiqueta productos ya creados.
+- **Etiqueta «PENDIENTE DE FOTOS» (7-dic-2026, gax: «que la app lo etiquete como producto pendiente de fotos… así yo puedo crear un modo y que esto nos avise por mail»).** Todo producto que la app crea nuevo lleva al final la etiqueta `PENDIENTE DE FOTOS` (`ETIQUETA_PENDIENTE_FOTOS` / `conPendienteDeFotos` en `fotosProducto.ts`, sin repetirla): altas de la carga de entregas (`crearAlta`), «Crear los nuevos» de Sincronización (`createProducts`) y los colores nuevos de «Separar por colores» de Target (`coloresTarget.ts`). La foto obligatoria es la del depósito; las definitivas se cargan después y quien las carga saca la etiqueta a mano. El aviso por mail lo arma gax en Shopify (Flow), no la app. «Crear artículo» también la lleva. Reposiciones y talles nuevos de un producto que existe no. No etiqueta productos ya creados.
 - Puede necesitar el permiso **`write_files`** en la app de Shopify: sin él, la subida avisa «hay que agregarle el permiso write_files» y el producto no se crea.
 - Tests `fotoObligatoria.test.ts`, `fotoSincronizacion.test.ts`, `server/fotos.test.js`, `panelCarga.test.tsx`. Las pruebas que no son sobre fotos cargan con una foto de prueba (`__tests__/fotosPrueba.ts`).
 

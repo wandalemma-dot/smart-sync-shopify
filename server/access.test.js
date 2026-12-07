@@ -92,7 +92,7 @@ describe('human manual functions and separate bot scope', () => {
   });
   it('permits every actual manual mutation used by the existing app', () => {
     let count = 0;
-    for (const name of ['writeStock.ts', 'createProducts.ts', 'recrearProductos.ts', 'coloresTarget.ts']) {
+    for (const name of ['writeStock.ts', 'createProducts.ts', 'crearArticulo.ts', 'coloresTarget.ts']) {
       const code = readFileSync(new URL(`../src/utils/${name}`, import.meta.url), 'utf8');
       for (const [, query] of code.matchAll(/`\s*(mutation\b[^`]+)`/g)) {
         expect(inspectUserQuery(query)).toEqual({ reports: false, write: true });
