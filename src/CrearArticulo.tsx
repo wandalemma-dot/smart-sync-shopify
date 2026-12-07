@@ -17,7 +17,8 @@ import {
 const VERDE = '#34d399', AMARILLO = '#fbbf24', ROJO = '#f87171', NARANJA = '#fb923c';
 const etiqueta: CSSProperties = { fontSize: '0.8rem', opacity: 0.85, display: 'block', marginBottom: 3 };
 const caja: CSSProperties = { border: '1px solid rgba(255,255,255,0.12)', borderRadius: 10, padding: '12px 14px', marginTop: 14 };
-const chip = (activo: boolean): CSSProperties => ({ ...botonChico, padding: '3px 10px', background: activo ? '#6366f1' : undefined, borderColor: activo ? '#6366f1' : undefined });
+// Sin «undefined» en background: pisaba el fondo oscuro del botón y quedaba letra blanca sobre fondo claro (7-dic-2026).
+const chip = (activo: boolean): CSSProperties => ({ ...botonChico, padding: '3px 10px', ...(activo ? { background: '#6366f1', borderColor: '#6366f1', color: '#fff' } : {}) });
 const SUCURSAL_DEFECTO = 'DEPOSITO MARTINEZ';
 
 const VACIO: BorradorArticulo = { tipo: '', marca: '', modelo: '', para: 'Hombre', color: '', titulo: '', codigo: '', grupo: 'ropa', talles: [], precio: 0, costo: 0, peso: 0, etiquetas: [] };
