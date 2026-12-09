@@ -558,6 +558,19 @@ function talleDelSku(l: LineaPedido): string {
   return sku.startsWith(`${cod}-`) ? sku.slice(cod.length + 1) : '';
 }
 
+/**
+ * Talle con la cantidad pegada por la foto del remito («39/4» con 4 unidades → «39»), '' si no es eso.
+ * Lo usan la carga y el control de Le Coq (9-dic-2026, gax, factura iD 0016-00006545).
+ */
+export function talleSinCantidadPegada(t: { talle: string; cantidad: number; retirado?: number }): string {
+  const m = /^(\d{1,3}(?:[.,]\d)?|XXS|XS|S|M|L|XL|XXL|XXXL|\dXL|TU)\s*\/\s*(\d{1,4})$/i.exec(String(t.talle ?? '').trim());
+  const n = m ? Number(m[2]) : NaN;
+  return m && (n === t.cantidad || n === t.cantidad + (t.retirado ?? 0)) ? m[1].toUpperCase().replace(',', '.') : '';
+}
+/** Código de Le Coq: «L» + 2 letras + números (LFN9924059, LAN0122018P) o 7 números (2210739); o está en una nota de Le Coq. */
+const codigoLeCoq = (cod: string, notas: Pedido[]) =>
+  /^(L[A-Z]{2}\d{5,}P?|\d{7})$/.test(claveCodigo(cod)) || notas.some((p) => /le\s*coq/i.test(p.nombre || ''));
+
 /** El remito con los códigos de la factura, los packs en pares y los talles de la nota. */
 export function ajustarRemito(rem: Remito, f: Factura, pedidos: Pedido[]): Remito {
   const deFactura = [...new Set(f.renglones.map((r) => r.codigo))];
@@ -572,6 +585,10 @@ export function ajustarRemito(rem: Remito, f: Factura, pedidos: Pedido[]): Remit
     let talles = x.talles;
     // Talle del remito que no está en la nota: el de la línea cuyo SKU termina en ese talle (US en Reebok).
     const deNota = (lineas.get(claveCodigo(cod)) ?? []).filter((l) => l.unidadesPorUdm <= 1);
+    // Le Coq (9-dic-2026, gax, factura iD 0016-00006545): la foto devolvió «39/1», «44/2» (talle/cantidad pegados) y el
+    // control y el mail decían «llegaron talles que no se pidieron». Solo Le Coq, como en la carga.
+    const notasDelCodigo = pedidos.filter((p) => p.lineas.some((l) => claveCodigo(l.codigo) === claveCodigo(cod)));
+    if (codigoLeCoq(cod, notasDelCodigo)) talles = talles.map((t) => { const s = talleSinCantidadPegada(t); return s ? { ...t, talle: s } : t; });
     talles = talles.map((t) => {
       if (deNota.some((l) => mismoTalle(t.talle, l.talle))) return t;
       const porSku = [...new Set(deNota.filter((l) => { const ts = talleDelSku(l); return !!ts && mismoTalle(t.talle, ts); }).map((l) => l.talle))];
