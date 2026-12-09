@@ -606,6 +606,23 @@ const NO_CARGAR: OpcionCarga = { clave: 'no', etiqueta: 'No cargar este artícul
 /** Cantidades escritas a mano en la vista previa: código → talle → unidades a cargar. */
 export type CantidadesCarga = ReadonlyMap<string, Readonly<Record<string, number>>>;
 
+/**
+ * Le Coq (9-dic-2026, gax, factura iD 0016-00006545: «para Le Coq que sea automático que detecte un talle menos que el
+ * remito, me parece demasiado que aparezca así rojo»). La foto del remito devolvió los talles con la cantidad pegada
+ * («39/4» con 4, «48/1» con 1) y todos quedaban en rojo «no existe el talle 39/4», sin el −1 de calzado. Si TODOS los
+ * productos del código son Le Coq, el número de después de la barra es la cantidad del talle y lo de antes es un talle
+ * común (número o letras), se toma el talle solo: 39/4 → 39 (→ 38 en Shopify). Solo Le Coq, por pedido de gax.
+ */
+export function sinCantidadPegadaLeCoq(fila: FilaChecklist, productos: (ProductoId | undefined)[]): FilaChecklist {
+  if (!fila.talles?.length || !productos.length || !productos.every((p) => !!p && marcaDe(p.vendor) === 'lecoq')) return fila;
+  const talles = fila.talles.map((t) => {
+    const m = /^(\d{1,3}(?:[.,]\d)?|XXS|XS|S|M|L|XL|XXL|XXXL|\dXL|TU)\s*\/\s*(\d{1,4})$/i.exec(String(t.talle ?? '').trim());
+    const n = m ? Number(m[2]) : NaN;
+    return m && (n === t.cantidad || n === t.cantidad + (t.retirado ?? 0)) ? { ...t, talle: m[1].toUpperCase().replace(',', '.') } : t;
+  });
+  return talles.some((t, i) => t !== fila.talles![i]) ? { ...fila, talles } : fila;
+}
+
 export function planCargaId(r: ResultadoFactura, estado: EstadoCargaId, cargas: Record<string, CargaFamily>, modos: ReadonlyMap<string, ModoVenta> = new Map(),
   cantidades: CantidadesCarga = new Map(), packs: ReadonlyMap<string, number> = new Map(), tablas: ReadonlyMap<string, string> = new Map(),
   destinos: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map()): PlanCarga {
@@ -621,12 +638,13 @@ export function planCargaId(r: ResultadoFactura, estado: EstadoCargaId, cargas: 
   if (sinRemito.length) avisos.push(`El remito leído no trae ${sinRemito.map((d) => `${d.codigo} (factura ${d.factura})`).join(', ')}: se arma con lo facturado. Si llegó, cargalo y, si la foto se salteó el renglón, corregí el remito en «✏️ Ver o corregir»; si no llegó, «Sacar de la carga (no llegó)».`);
   if (r.difRemito.length > sinRemito.length) avisos.push('El remito y la factura no coinciden en algún artículo: se carga lo del remito (lo que llegó).');
   if (estado.errorPendientes) avisos.push(`No pude leer las ventas pendientes de iD (${estado.errorPendientes}): no separo nada. Revisá a mano si algo de lo que llegó ya está vendido antes de cargar.`);
-  const items = r.checklist.map((orig): ItemCarga => {
-    const ren = r.factura.renglones.find((x) => claveCodigo(x.codigo) === claveCodigo(orig.codigo));
-    const descripcion = ren?.descripcion || orig.descripcion;
+  const items = r.checklist.map((leida): ItemCarga => {
+    const ren = r.factura.renglones.find((x) => claveCodigo(x.codigo) === claveCodigo(leida.codigo));
+    const descripcion = ren?.descripcion || leida.descripcion;
     // La firma es la del remito, no la de lo escrito a mano: así la misma mercadería nunca se carga dos veces.
-    const firma = firmaCargaId(f.fecha, remito, orig);
-    const ids = estado.porCodigo[orig.codigo.toUpperCase()] ?? [];
+    const firma = firmaCargaId(f.fecha, remito, leida);
+    const ids = estado.porCodigo[leida.codigo.toUpperCase()] ?? [];
+    const orig = sinCantidadPegadaLeCoq(leida, ids.map((id) => estado.productos[id]));
     // Pack (13-nov-2026, gax): el remito cuenta packs y se cargan unidades. Lo marcado «-1» son unidades que salieron
     // para órdenes (las ventas son por unidad): de un pack de 6 con «-1» se cargan 5.
     const pk = packDeCarga(descripcion, ids.map((id) => estado.productos[id]?.titulo ?? ''), packs.get(orig.codigo), orig.codigo);

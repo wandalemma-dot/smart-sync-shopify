@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { analizarFacturas, ajustarRemito, sinCantidadPegada, compararRecepcion, conImpuestos, fmt, huellaPedido, mailPagos, mensajePagos, mismoTalle, reporteReclamo, resumenPedidos } from '../controlFacturas';
+import { analizarFacturas, compararRecepcion, conImpuestos, fmt, huellaPedido, mailPagos, mensajePagos, mismoTalle, reporteReclamo, resumenPedidos } from '../controlFacturas';
 import type { Factura, Pedido, RenglonFactura } from '../controlFacturas';
 import { numero, leerFacturaId, leerPedidoExcel, leerPedidoAuto, leerPedidoId, leerTextoRemito, textoRemito } from '../lectoresFacturas';
 
@@ -609,17 +609,5 @@ describe('marcas «-1» a mano en el remito: salieron para órdenes y no se carg
     expect(a.talles).toBeNull();
     const rec = { recibido: { 'CTO0325003|L': 3, 'CTO0325003|XL': 2, 'D1533801|L': 2, 'A10520C|40': 1 }, extras: [] };
     expect(compararRecepcion(r.checklist, rec).ok).toBe(true);
-  });
-});
-
-describe('talle con la cantidad pegada (9-dic-2026, factura iD 0016-00006545)', () => {
-  it('«39/4» con 4 es el talle 39; un remito ya guardado así también se arregla', () => {
-    expect(sinCantidadPegada({ talle: '39/4', cantidad: 4 })).toEqual({ talle: '39', cantidad: 4 });
-    expect(sinCantidadPegada({ talle: 'XL/2', cantidad: 2 })).toEqual({ talle: 'XL', cantidad: 2 });
-    expect(sinCantidadPegada({ talle: '39/4', cantidad: 3 })).toEqual({ talle: '39/4', cantidad: 3 });
-    expect(sinCantidadPegada({ talle: 'C6/7', cantidad: 7 })).toEqual({ talle: 'C6/7', cantidad: 7 });
-    const f = { id: 'F-1', numero: '1', fecha: '2026-12-09', renglones: [{ codigo: '2210864', descripcion: 'R2024', cantidad: 5, precio: 1, bonificacion: 0, total: 5 }] } as unknown as Factura;
-    const rem = ajustarRemito({ numero: '1', fecha: '', renglones: [{ codigo: '2210864', cantidad: 5, talles: [{ talle: '39/4', cantidad: 4 }, { talle: '48/1', cantidad: 1 }] }] } as never, f, []);
-    expect(rem.renglones[0].talles.map((t) => t.talle)).toEqual(['39', '48']);
   });
 });

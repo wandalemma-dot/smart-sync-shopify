@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { accionesElegidas, bajaConMargen, ejecutarCargaFamily, leerPrecio, sugeridoBaja, llegaAl50, precioAEscribir, resumenCarga, type CargaFamily, type DepsCarga, type ItemCarga } from '../cargaFamily';
 import {
-  ajusteDe, costoPromedio, entregaArchivada, estadoCargaFactura, firmaCargaId, formasCodigo, leerEstadoCargaId, leerPendientesId, leerVentasId, noEntraronId, ordenesQueSalen, textoNoEntraron, packDeCarga, planCargaId, precioYCostoAntes, separarDe, talleEnShopify, tablaCargaId,
+  ajusteDe, costoPromedio, entregaArchivada, estadoCargaFactura, firmaCargaId, formasCodigo, leerEstadoCargaId, leerPendientesId, leerVentasId, noEntraronId, ordenesQueSalen, textoNoEntraron, packDeCarga, planCargaId, precioYCostoAntes, separarDe, sinCantidadPegadaLeCoq, talleEnShopify, tablaCargaId,
   type EstadoCargaId, type OrdenPendienteId, type ProductoId, type VarianteId,
 } from '../cargaId';
 import { diferenciasDeTalles, netosDeCarga, textoAvisoTalles } from '../avisoTalles';
@@ -1045,5 +1045,26 @@ describe('precio protegido por modelo clásico en iD (gax, 3-dic-2026)', () => {
     // En el sugerido o arriba: no se toca (nunca baja).
     expect(precioAEscribir({ ...a, precioActual: 187000 })).toBeNull();
     expect(precioAEscribir({ ...a, precioActual: 199900 }, 150000)).toBeNull();
+  });
+});
+
+describe('Le Coq: talle con la cantidad pegada (9-dic-2026, factura iD 0016-00006545)', () => {
+  const R2024 = (vendor = 'Le Coq Sportif'): ProductoId => ({
+    id: 'gid://shopify/Product/2210864', titulo: 'Zapatillas Le Coq Sportif R2024 Running Azul', vendor, estado: 'ACTIVE', etiquetas: ['2210864'],
+    variantes: ['38', '39', '47'].map((t) => variante(t, 0, { sku: `2210864-${t}` })),
+  });
+  const filaR = (talles: FilaChecklist['talles']) => fila(talles, { codigo: '2210864', descripcion: 'R2024 RUNNING BLUE', cantidad: 5 });
+
+  it('«39/4» con 4 es el talle 39 del remito, que va al 38 de Shopify (calzado −1); sin rojo', () => {
+    const r = resultado([filaR([{ talle: '39/4', cantidad: 4 }, { talle: '48/1', cantidad: 1 }])], [{ ...renglon(48074.87, '2210864'), descripcion: 'R2024 RUNNING BLUE', cantidad: 5 }]);
+    const [it] = planCargaId(r, estado(R2024(), '2210864'), {}).items;
+    expect(it.talles?.map((t) => [t.talle, t.destino, t.problema ?? ''])).toEqual([['39', '38', ''], ['48', '47', '']]);
+  });
+
+  it('solo Le Coq, solo si el número es la cantidad y lo de antes es un talle común', () => {
+    const f = filaR([{ talle: '39/4', cantidad: 4 }, { talle: '40/2', cantidad: 3 }, { talle: 'C6/7', cantidad: 7 }]);
+    expect(sinCantidadPegadaLeCoq(f, [R2024()]).talles).toEqual([{ talle: '39', cantidad: 4 }, { talle: '40/2', cantidad: 3 }, { talle: 'C6/7', cantidad: 7 }]);
+    expect(sinCantidadPegadaLeCoq(f, [R2024('Converse')])).toBe(f);
+    expect(sinCantidadPegadaLeCoq(f, [undefined])).toBe(f);
   });
 });
