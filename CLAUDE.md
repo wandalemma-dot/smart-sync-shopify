@@ -1341,6 +1341,9 @@ encontraron así y no se habrían visto de otra forma.
 - Puede necesitar el permiso **`write_files`** en la app de Shopify: sin él, la subida avisa «hay que agregarle el permiso write_files» y el producto no se crea.
 - Tests `fotoObligatoria.test.ts`, `fotoSincronizacion.test.ts`, `server/fotos.test.js`, `panelCarga.test.tsx`. Las pruebas que no son sobre fotos cargan con una foto de prueba (`__tests__/fotosPrueba.ts`).
 
+### Talle con la cantidad pegada en la foto del remito (9-dic-2026, gax, factura iD 0016-00006545)
+- La lectura de la foto devolvió los talles como «39/4», «48/1» (talle/cantidad pegados) y la carga de iD marcaba todo en rojo «no existe el talle 39/4», sin aplicar el −1 de Le Coq. Ahora `sinCantidadPegada` (en `controlFacturas.ts`, usada por `ajustarRemito`, y su copia en `server/remito.js`) separa el talle cuando el número de después de la barra es igual a la cantidad y lo de antes es un talle común (número o letras): «39/4» con 4 → 39. «C6/7» u otros no se tocan. Arregla también los remitos ya guardados (se aplica al analizar). Vale para iD, Distrinando y Target. Tests en `controlFacturas.test.ts` y `server/remito.test.js`.
+
 ### Fecha de ingreso de la mercadería (21-nov-2026, gax: «la primera fecha tiene que ser la fecha de entrega… y la última la fecha en la que lo estás haciendo»; caso Target: factura del 16/11 que entró el miércoles)
 - La planilla de ingreso ya no lleva en FECHA la fecha de la factura: lleva el **día que entró la mercadería**. CARGA STOCK sigue siendo el día de la carga. Vale para iD, Distrinando, Target, Family y Ullua.
 - El servidor anota `subida` (ISO) la primera vez que se guarda una factura, un remito o una entrega de Family/Ullua, y la conserva al volver a guardar (volver a leer la foto, corregir el remito). `ingreso` (AAAA-MM-DD) es el día escrito a mano: acción `guardarIngreso` {facturaId, fecha} (vacío = borrarlo), en la factura (iD, Distrinando, Target) o en la entrega (Family, Ullua).

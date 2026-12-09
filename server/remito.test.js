@@ -121,6 +121,13 @@ describe('lectura de la foto del remito', () => {
     expect(normalizarRemito({ fecha: '04/11/2026', renglones: [{ codigo: 'A1', cantidad: -3, talles: [] }] })).toMatchObject({ fecha: '', renglones: [{ codigo: 'A1', cantidad: 0 }] });
   });
 
+  it('talle con la cantidad pegada («39/4» con 4) se separa (9-dic-2026, factura iD 0016-00006545)', () => {
+    const r = normalizarRemito({ renglones: [{ codigo: '2210864', cantidad: 5, talles: [{ talle: '39/4', cantidad: 4 }, { talle: '48 / 1', cantidad: 1 }] },
+      { codigo: 'X1', cantidad: 7, talles: [{ talle: 'C6/7', cantidad: 7 }, { talle: '40/2', cantidad: 3 }] }] });
+    expect(r.renglones[0].talles).toEqual([{ talle: '39', cantidad: 4 }, { talle: '48', cantidad: 1 }]);
+    expect(r.renglones[1].talles).toEqual([{ talle: 'C6/7', cantidad: 7 }, { talle: '40/2', cantidad: 3 }]);
+  });
+
   it('las marcas a mano «-1» de la foto no se descuentan: se escriben a mano en «Ver o corregir»', async () => {
     const r = normalizarRemito({ numero: '1', fecha: '', dudas: ['CTO0325003: «-1» a mano cerca de XL'], renglones: [
       { codigo: 'cto0325003', cantidad: 6, retirado: 0, talles: [{ talle: 'L', cantidad: 3, retirado: 0 }, { talle: 'XL', cantidad: 3, retirado: 1 }] },

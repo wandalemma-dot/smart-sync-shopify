@@ -559,6 +559,16 @@ function talleDelSku(l: LineaPedido): string {
 }
 
 /** El remito con los códigos de la factura, los packs en pares y los talles de la nota. */
+/**
+ * «39/4» con cantidad 4: la lectura de la foto pegó la cantidad al talle (9-dic-2026, factura iD 0016-00006545:
+ * todos los talles salían «no existe el talle 39/4» y no se convertía el talle de Le Coq). Solo si el número de
+ * después de la barra es la cantidad y lo de antes es un talle común (número o letras); «C6/7» queda igual.
+ */
+export function sinCantidadPegada<T extends { talle: string; cantidad: number }>(t: T): T {
+  const m = /^(\d{1,3}(?:[.,]\d)?|XXS|XS|S|M|L|XL|XXL|XXXL|\dXL|TU)\s*\/\s*(\d{1,4})$/i.exec(String(t.talle ?? '').trim());
+  return m && Number(m[2]) === t.cantidad ? { ...t, talle: m[1].toUpperCase().replace(',', '.') } : t;
+}
+
 export function ajustarRemito(rem: Remito, f: Factura, pedidos: Pedido[]): Remito {
   const deFactura = [...new Set(f.renglones.map((r) => r.codigo))];
   const lineas = new Map<string, LineaPedido[]>();
@@ -569,7 +579,7 @@ export function ajustarRemito(rem: Remito, f: Factura, pedidos: Pedido[]): Remit
   }
   const renglones = rem.renglones.map((x) => {
     const cod = codigoEnFactura(x.codigo, deFactura) || x.codigo;
-    let talles = x.talles;
+    let talles = x.talles.map(sinCantidadPegada);
     // Talle del remito que no está en la nota: el de la línea cuyo SKU termina en ese talle (US en Reebok).
     const deNota = (lineas.get(claveCodigo(cod)) ?? []).filter((l) => l.unidadesPorUdm <= 1);
     talles = talles.map((t) => {

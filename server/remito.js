@@ -301,6 +301,12 @@ const cant = (v) => {
   return Number.isFinite(n) && n >= 0 && n <= 100000 ? Math.round(n) : 0;
 };
 
+/** «39/4» con cantidad 4: el modelo pegó la cantidad al talle (9-dic-2026). Igual que sinCantidadPegada de controlFacturas.ts. */
+function sinCantidadPegada(t) {
+  const m = /^(\d{1,3}(?:\.\d)?|XXS|XS|S|M|L|XL|XXL|XXXL|\dXL|TU)\s*\/\s*(\d{1,4})$/.exec(t.talle);
+  return m && Number(m[2]) === t.cantidad ? { ...t, talle: m[1] } : t;
+}
+
 /** Normaliza lo que devuelve el modelo: textos cortos, cantidades enteras, total = suma de talles. */
 export function normalizarRemito(crudo) {
   const dudas = (Array.isArray(crudo?.dudas) ? crudo.dudas : []).slice(0, 50).map((d) => txt(d, 300)).filter(Boolean);
@@ -309,7 +315,7 @@ export function normalizarRemito(crudo) {
     const codigo = txt(r?.codigo, 80).toUpperCase().replace(/\s+/g, '');
     if (!codigo) continue;
     const talles = (Array.isArray(r?.talles) ? r.talles : []).slice(0, 60)
-      .map((t) => ({ talle: txt(t?.talle, 20).toUpperCase().replace(',', '.'), cantidad: cant(t?.cantidad) }))
+      .map((t) => sinCantidadPegada({ talle: txt(t?.talle, 20).toUpperCase().replace(',', '.'), cantidad: cant(t?.cantidad) }))
       .filter((t) => t.talle && t.cantidad > 0);
     const suma = talles.reduce((s, t) => s + t.cantidad, 0);
     const total = cant(r?.cantidad);
