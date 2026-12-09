@@ -298,6 +298,8 @@ App web (React + Vite, deploy automático en Vercel desde `main`) con dos pesta�
 
 La app **lee Shopify en vivo**: no hace falta subir el CSV de productos.
 
+**Pestañas escondidas (7-dic-2026, gax: «por el momento no la voy a usar»):** «Sincronización» y «Armado de pedido iD» no se muestran; la app abre en «Carga y control de entregas». El código está igual: para volver a mostrarlas, sacarlas de `PESTANAS_OCULTAS` en `src/App.tsx`.
+
 ---
 
 ## 2. Cómo funciona el negocio (contexto imprescindible)
@@ -1338,6 +1340,9 @@ encontraron así y no se habrían visto de otra forma.
 - **Etiqueta «PENDIENTE DE FOTOS» (7-dic-2026, gax: «que la app lo etiquete como producto pendiente de fotos… así yo puedo crear un modo y que esto nos avise por mail»).** Todo producto que la app crea nuevo lleva al final la etiqueta `PENDIENTE DE FOTOS` (`ETIQUETA_PENDIENTE_FOTOS` / `conPendienteDeFotos` en `fotosProducto.ts`, sin repetirla): altas de la carga de entregas (`crearAlta`), «Crear los nuevos» de Sincronización (`createProducts`) y los colores nuevos de «Separar por colores» de Target (`coloresTarget.ts`). La foto obligatoria es la del depósito; las definitivas se cargan después y quien las carga saca la etiqueta a mano. El aviso por mail lo arma gax en Shopify (Flow), no la app. «Crear artículo» también la lleva. Reposiciones y talles nuevos de un producto que existe no. No etiqueta productos ya creados.
 - Puede necesitar el permiso **`write_files`** en la app de Shopify: sin él, la subida avisa «hay que agregarle el permiso write_files» y el producto no se crea.
 - Tests `fotoObligatoria.test.ts`, `fotoSincronizacion.test.ts`, `server/fotos.test.js`, `panelCarga.test.tsx`. Las pruebas que no son sobre fotos cargan con una foto de prueba (`__tests__/fotosPrueba.ts`).
+
+### Le Coq: talle con la cantidad pegada en la foto del remito (9-dic-2026, gax, factura iD 0016-00006545)
+- La lectura de la foto devolvió los talles como «39/4», «48/1» (talle/cantidad pegados) y la carga de iD marcaba todo en rojo «no existe el talle 39/4», sin aplicar el −1 de calzado de Le Coq (gax: «que sea automático… me parece demasiado que aparezca así rojo»). gax pidió el arreglo **solo para Le Coq**: `sinCantidadPegadaLeCoq` (`cargaId.ts`, en `planCargaId`) separa el talle si TODOS los productos del código son Le Coq, el número de después de la barra es la cantidad del talle y lo de antes es un talle común (número o letras): «39/4» con 4 → 39 → 38 en Shopify. «C6/7» u otros no se tocan. La firma «una sola vez» sigue usando el remito tal cual. El control factura/nota y la lectura de la foto no cambian (Converse, Distrinando y Target siguen igual). Test en `cargaId.test.ts`.
 
 ### Fecha de ingreso de la mercadería (21-nov-2026, gax: «la primera fecha tiene que ser la fecha de entrega… y la última la fecha en la que lo estás haciendo»; caso Target: factura del 16/11 que entró el miércoles)
 - La planilla de ingreso ya no lleva en FECHA la fecha de la factura: lleva el **día que entró la mercadería**. CARGA STOCK sigue siendo el día de la carga. Vale para iD, Distrinando, Target, Family y Ullua.
