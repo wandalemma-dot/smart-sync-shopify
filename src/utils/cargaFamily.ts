@@ -448,6 +448,8 @@ export interface ReposicionFamily {
   quitarEtiquetas?: string[];
   /** iD (13-nov-2026): el proveedor factura packs de estas unidades; `lineas` y el costo ya van por unidad. */
   pack?: number;
+  /** iD (10-dic-2026): sucursales donde los talles nuevos (`crear`) quedan dados de alta en 0 (la de iD). */
+  ceroEn?: string[];
 }
 /**
  * iD (12-nov-2026): antes de sumar el stock en Martínez, el costo nuevo de la factura y, si el
@@ -1229,7 +1231,7 @@ async function etiquetasDistrinando(rep: ReposicionFamily, deps: DepsCarga): Pro
 }
 
 /**
- * Distrinando: crea los talles que faltan, con su stock en la sucursal, el precio de la curva y el costo de
+ * Distrinando e iD (10-dic-2026): crea los talles que faltan, con su stock en la sucursal, el precio de la curva y el costo de
  * la factura. Antes relee el producto: si el talle o el SKU ya aparecieron, no se crea nada (se arma de nuevo).
  */
 async function crearTalles(rep: ReposicionFamily, plan: PlanCarga, deps: DepsCarga): Promise<{ hechas: string[]; fallas: string[]; dudas: string[]; unidades: number; enviadas: LineaReposicion[]; sumados: TalleSumado[]; avisos: string[] }> {
@@ -1255,7 +1257,7 @@ async function crearTalles(rep: ReposicionFamily, plan: PlanCarga, deps: DepsCar
     price: String(precio),
     inventoryItem: { sku: x.skuShopify ?? x.sku, cost: rep.ajuste!.costoNuevo.toFixed(2), tracked: true },
     ...(x.barcode ? { barcode: x.barcode } : {}),
-    inventoryQuantities: [{ locationId: plan.locationId, availableQuantity: x.suma }],
+    inventoryQuantities: [{ locationId: plan.locationId, availableQuantity: x.suma }, ...(rep.ceroEn ?? []).filter((l) => l !== plan.locationId).map((locationId) => ({ locationId, availableQuantity: 0 }))],
   }));
   const lineas = crear.map((x) => ({ talle: x.talle, inventoryItemId: '', actual: null, suma: x.suma }));
   let data: { productVariantsBulkCreate?: { productVariants?: { id: string }[] | null; userErrors?: { message?: string }[] } } | null;

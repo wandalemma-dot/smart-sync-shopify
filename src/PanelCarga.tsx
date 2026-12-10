@@ -488,7 +488,7 @@ function TallesFilasId({ it, a, ocupado, onCantidad, onTalleId }: {
             <td style={td}>{t.yaCargado ? <YaCargado talle={t.talle} sinTalle y={t.yaCargado} />
               : <CantidadTalle talle={t.talle} sinTalle cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} />}</td>
             <td style={td}>{onTalleId && t.enShopify?.length && t.cantidad > 0 && !t.yaCargado
-              ? <TalleShopify enFila talle={t.talle} destino={t.destino ?? ''} manual={!!t.destinoManual} problema={t.problema}
+              ? <TalleShopify enFila nuevo={!!t.nuevo} talle={t.talle} destino={t.destino ?? ''} manual={!!t.destinoManual} problema={t.problema}
                 opciones={t.enShopify} disabled={ocupado} onCambio={(d) => onTalleId(t.talle, d)} />
               : t.destino ? <strong>{t.destino}</strong>
               : t.problema ? <span style={{ color: NARANJA, fontSize: '0.78rem' }}>{t.problema}</span> : '—'}</td>
@@ -667,10 +667,12 @@ function PackFila({ pack, disabled, onCambio }: { pack?: PackCarga; disabled: bo
  * en qué talle de Shopify entra lo que llegó, elegido de los que tiene hoy el producto. Viene el automático (la
  * conversión de siempre); si no existe en Shopify, queda vacío y hay que elegirlo. Volver al automático: «automático».
  */
-function TalleShopify({ talle, destino, manual, problema, opciones, disabled, onCambio, enFila }: {
+function TalleShopify({ talle, destino, manual, problema, opciones, disabled, onCambio, enFila, nuevo }: {
   talle: string; destino: string; manual: boolean; problema?: string; opciones: string[]; disabled: boolean; onCambio: (d: string) => void;
   /** En la tabla de talles: siempre el desplegable, sin «→ en Shopify». */
   enFila?: boolean;
+  /** iD (10-dic-2026): el talle no existe en el producto y se crea al cargar. */
+  nuevo?: boolean;
 }) {
   // Un talle que se ve igual en Shopify no hace falta repetirlo: solo se muestra si cambia, falta o se eligió a mano.
   const igual = !manual && destino && destino.replace(',', '.').toUpperCase() === talle.replace(',', '.').toUpperCase();
@@ -685,9 +687,11 @@ function TalleShopify({ talle, destino, manual, problema, opciones, disabled, on
         style={{ ...inputSt, padding: '2px 4px', borderColor: manual ? AMARILLO : !destino ? NARANJA : undefined }}>
         {!destino && <option value="">¿qué talle?</option>}
         {manual && <option value="">automático</option>}
+        {nuevo && destino && !opciones.includes(destino) && <option value={destino}>{destino} (talle nuevo)</option>}
         {opciones.map((o) => <option key={o} value={o}>{o}</option>)}
       </select>
       {manual && <span style={{ fontSize: '0.72rem', color: AMARILLO }}>(a mano)</span>}
+      {nuevo && !manual && <span style={{ fontSize: '0.72rem', color: '#4ade80' }}>no existe: se crea</span>}
       {!destino && problema && <span style={{ fontSize: '0.72rem', color: NARANJA }}>{problema}</span>}
     </label>
   );

@@ -1158,3 +1158,73 @@ describe('iD: precio sugerido de la carga (10-dic-2026, gax: «¿por qué estas 
     expect(a.basico).toBe(false);
   });
 });
+
+describe('iD: talles de calzado que no existen se crean solos (10-dic-2026, gax, A13468C)', () => {
+  // Caso real: Zapatillas Converse Omni Trainer Ox Negro, TABLA DE TALLE CONVERSE 1, talles 38 a 45 con el EAN de SKU.
+  const omni = (etiquetas = ['a13468c', 'TABLA DE TALLE CONVERSE 1']): ProductoId => ({
+    id: 'gid://shopify/Product/13', titulo: 'Zapatillas Converse Omni Trainer Ox Negro', vendor: 'Converse', estado: 'ACTIVE', etiquetas,
+    variantes: ['38', '39', '40', '41', '42', '43', '44', '45'].map((t, i) => variante(t, 0, { sku: `19443541${4200 + i}`, precio: 139900, costo: 39736 })),
+  });
+  const llega = (talles: FilaChecklist['talles'], codigo = 'A13468C', desc = 'CONVERSE OMNI TRAINER OX BLACK') =>
+    resultado([fila(talles, { codigo, descripcion: desc })], [{ ...renglon(70000, codigo), descripcion: desc }]);
+  const est = (p = omni(), codigo = 'A13468C') => ({ ...estado(p, codigo), idLocationId: 'gid://shopify/Location/ID' });
+
+  it('Converse con etiqueta de tabla: US 4.5 → 36 y US 5.5 → 37 se crean; el resto suma', () => {
+    const [it] = planCargaId(llega([{ talle: '4.5', cantidad: 1 }, { talle: '5.5', cantidad: 2 }, { talle: '6.5', cantidad: 6 }]), est(), {}).items;
+    expect(it.estado).toBe('listo');
+    expect(it.talles?.map((t) => [t.talle, t.destino, !!t.nuevo])).toEqual([['4.5', '36', true], ['5.5', '37', true], ['6.5', '38', false]]);
+    const op = it.opciones[0];
+    const a = op.accion;
+    if (a?.tipo !== 'reposicion') throw new Error('esperaba reposición');
+    expect(a.lineas.map((l) => [l.talle, l.suma])).toEqual([['38', 6]]);
+    expect(a.crear).toEqual([{ talle: '36', sku: 'A13468C-36', suma: 1 }, { talle: '37', sku: 'A13468C-37', suma: 2 }]);
+    expect(a.ceroEn).toEqual(['gid://shopify/Location/ID']);
+    expect(op.avisos.join(' ')).toMatch(/se crean con el precio de la curva \(\$ 139\.900,00\), el costo de la factura \(\$ 63\.000,00\) y SKU A13468C-36, A13468C-37.*en iD queda dado de alta en 0/);
+  });
+
+  it('sin etiqueta de tabla, ropa, medias o sin precio de lista: no se crea nada', () => {
+    // Sin etiqueta: hay que elegir la tabla (y la que manda al 36 no se puede elegir).
+    expect(planCargaId(llega([{ talle: '4.5', cantidad: 1 }]), est(omni(['a13468c'])), {}).items[0].estado).toBe('bloqueado');
+    // Ropa con letras: sigue pidiendo elegir el talle.
+    expect(planCargaId(resultado([fila([{ talle: 'XXL', cantidad: 2 }])]), estado(), {}).items[0].motivo).toMatch(/no existe el talle XXL/);
+    // Medias Le Coq con talles 1 y 2: la foto leyó «12», no se crea.
+    const medias: ProductoId = { id: 'gid://shopify/Product/20', titulo: 'Medias Le Coq Sportif Tripack', vendor: 'Le Coq Sportif', estado: 'ACTIVE', etiquetas: ['LAN0122018P'], variantes: [variante('1', 0), variante('2', 0)] };
+    expect(planCargaId(resultado([fila([{ talle: '12', cantidad: 1 }], { codigo: 'LAN0122018P', descripcion: 'TRIPACK SOCKS' })], [renglon(30000, 'LAN0122018P')]), estado(medias, 'LAN0122018P'), {}).items[0].estado).toBe('bloqueado');
+    // Sin precio de lista no hay costo para el talle nuevo.
+    const sinPrecio = resultado([fila([{ talle: '4.5', cantidad: 1 }], { codigo: 'A13468C' })], [renglon(0, 'A13468C')]);
+    expect(planCargaId(sinPrecio, est(), {}).items[0].motivo).toMatch(/No existe el talle 36.*no trae el precio de lista/);
+  });
+
+  it('Le Coq calzado: 036 → 35 (uno menos) se crea', () => {
+    const strider: ProductoId = { id: 'gid://shopify/Product/30', titulo: 'Zapatillas Le Coq Sportif Strider', vendor: 'Le Coq Sportif', estado: 'ACTIVE', etiquetas: ['LFO0125230'],
+      variantes: ['39', '40', '41'].map((t) => variante(t, 0, { sku: `LFO0125230-${t}` })) };
+    const [it] = planCargaId(llega([{ talle: '036', cantidad: 1 }], 'LFO0125230', 'STRIDER'), est(strider, 'LFO0125230'), {}).items;
+    const a = it.opciones[0].accion;
+    if (a?.tipo !== 'reposicion') throw new Error('esperaba reposición');
+    expect(a.crear).toEqual([{ talle: '35', sku: 'LFO0125230-35', suma: 1 }]);
+  });
+
+  it('al cargar crea los talles con el precio de la curva, el costo de la factura, stock en Martínez y 0 en iD', async () => {
+    const p = planCargaId(llega([{ talle: '4.5', cantidad: 1 }, { talle: '6.5', cantidad: 2 }]), est(), {});
+    const a = p.items[0].opciones[0].accion;
+    if (a?.tipo !== 'reposicion') throw new Error('esperaba reposición');
+    const precio = a.ajuste!.precioActual!;
+    const gql = shopify({
+      CrearTallesCarga: () => ({ productVariantsBulkCreate: { productVariants: [{ id: 'nueva', title: '36' }], userErrors: [] } }),
+      OrdenarTallesCarga: () => ({ productOptionsReorder: { userErrors: [] } }),
+      'query TallesCarga': () => ({ product: { id: a.productoId, options: [{ name: 'Talle', values: [] }], variants: { nodes: omni().variantes.map((v) => ({ id: v.id, title: v.talle, sku: v.sku })) } } }),
+      inventorySetQuantities: () => ({ inventorySetQuantities: { inventoryAdjustmentGroup: { createdAt: 'x' }, userErrors: [] } }),
+    });
+    const precios = vi.fn(async () => ({ productVariantsBulkUpdate: { userErrors: [], productVariants: [] } }));
+    const deps = { gql, reservar: vi.fn(async () => ({ ok: true })), terminar: vi.fn(async () => undefined), liberar: vi.fn(async () => undefined), clave: vi.fn(() => 'k'), antes: precioYCostoAntes(precios as never) };
+    const el = { A13468C: { clave: p.items[0].opciones[0].clave, ...(a.ajuste!.ok ? {} : { precio: 159900 }) } };
+    const [res] = await ejecutarCargaFamily(p, el, deps);
+    expect(res.estado).toBe('cargada');
+    const crear = gql.mock.calls.find(([q]) => String(q).includes('CrearTallesCarga'))![1] as { variants: { optionValues: { name: string }[]; price: string; inventoryItem: { sku: string; cost: string }; inventoryQuantities: { locationId: string; availableQuantity: number }[] }[] };
+    expect(crear.variants).toHaveLength(1);
+    expect(crear.variants[0].optionValues[0].name).toBe('36');
+    expect(crear.variants[0].inventoryItem).toMatchObject({ sku: 'A13468C-36', cost: '63000.00' });
+    expect(crear.variants[0].price).toBe(String(a.ajuste!.ok ? precio : 159900));
+    expect(crear.variants[0].inventoryQuantities).toEqual([{ locationId: LOC, availableQuantity: 1 }, { locationId: 'gid://shopify/Location/ID', availableQuantity: 0 }]);
+  });
+});

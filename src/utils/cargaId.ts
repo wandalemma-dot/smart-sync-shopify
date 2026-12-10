@@ -37,7 +37,7 @@ import { esPrecioProtegido } from './conversePreciosFijos';
 import { margenPct } from './margen';
 import { packConocidoId, pareceCodigoPackId, unidadesPorPackId } from './packsId';
 import { CONVERSE_CODE_TABLE } from './converseCurvas';
-import { calcWeightGrams, convTable1, convTable2, convTable3, convTable4, convTable5, convTable6, ID_DESCUENTO_GENERAL, ID_MARKUP, lecoqCategoryWord, LOC_MARTINEZ_NOMBRE, niceTitle, precioId, redondear2, redondear900, tablaDesdeEtiquetaTalle, talleShopifyLeCoq, tituloNuevoConverse, VENDOR_POR_MARCA } from './syncLogic';
+import { calcWeightGrams, convTable1, convTable2, convTable3, convTable4, convTable5, convTable6, esCalzadoLeCoq, ID_DESCUENTO_GENERAL, ID_MARKUP, lecoqCategoryWord, LOC_MARTINEZ_NOMBRE, niceTitle, precioId, redondear2, redondear900, tablaDesdeEtiquetaTalle, talleShopifyLeCoq, tituloNuevoConverse, VENDOR_POR_MARCA } from './syncLogic';
 import { mismaSucursal } from './shopify';
 
 export const SUCURSAL_CARGA_ID = LOC_MARTINEZ_NOMBRE;
@@ -383,17 +383,34 @@ function tallesShopify(p: ProductoId): string[] {
 }
 
 /**
+ * Talle de calzado que no existe en el producto y se crea solo (10-dic-2026, gax, A13468C: el US 4.5 va al 36 por la
+ * tabla de su etiqueta y el producto arranca en el 38: «no puede identificarlo y crearlas sola la app porque ya tendría
+ * referencia de la tabla de talle»). Solo calzado, donde la conversión es segura: Converse con la etiqueta TABLA DE
+ * TALLE (no la elegida ni el maestro) y Le Coq calzado (−1, `esCalzadoLeCoq`). Ropa, medias, letras y talle único no:
+ * siguen eligiéndose a mano (19-nov-2026, medias con talles 1 y 2 y la foto leyó «12»). El producto tiene que tener
+ * solo talles numéricos.
+ */
+function talleCreable(marca: Marca, talleProv: string, talle: string, p: ProductoId, nombreProveedor: string): boolean {
+  const prov = normTalleProv(talleProv);
+  if (!esNumero(prov) || !esNumero(String(talle).trim())) return false;
+  const ts = tallesShopify(p);
+  if (!ts.length || !ts.every((x) => esNumero(String(x).trim()))) return false;
+  if (marca === 'converse') return !!tablaDeEtiqueta(p.etiquetas);
+  return esCalzadoLeCoq(nombreProveedor, numeroProveedor('lecoq', prov));
+}
+
+/**
  * iD (19-nov-2026, gax, medias LAN0122018P: la foto del remito leyó «12/1» y en Shopify solo existen el 1 y el 2): para
  * cada talle que llegó, en qué talle de Shopify entra y cuáles tiene hoy el producto, para elegirlo a mano. Lo elegido
  * manda; si no, el automático (la conversión de siempre) cuando existe. Solo con un producto en Shopify.
  */
 export function destinosId(fila: FilaChecklist, descripcion: string, p: ProductoId | undefined, tabla: string, elegidos: Readonly<Record<string, string>> = {}):
-  Record<string, { destino: string; manual: boolean; enShopify: string[]; problema?: string }> | null {
+  Record<string, { destino: string; manual: boolean; enShopify: string[]; problema?: string; nuevo?: boolean }> | null {
   const marca = p ? marcaDe(p.vendor) : null;
   if (!p || !marca || !fila.talles) return null;
   const enShopify = tallesShopify(p);
   if (!enShopify.length) return null;
-  const out: Record<string, { destino: string; manual: boolean; enShopify: string[]; problema?: string }> = {};
+  const out: Record<string, { destino: string; manual: boolean; enShopify: string[]; problema?: string; nuevo?: boolean }> = {};
   for (const t of fila.talles) {
     const aMano = elegidos[t.talle];
     const v = aMano ? p.variantes.find((x) => igualTalle(x.talle, aMano)) : undefined;
@@ -401,7 +418,9 @@ export function destinosId(fila: FilaChecklist, descripcion: string, p: Producto
     const conv = talleEnShopify(marca, t.talle, fila.codigo, p.etiquetas, descripcion, tabla);
     if ('error' in conv) { out[t.talle] = { destino: '', manual: false, enShopify, ...(sinTabla(conv.error) ? {} : { problema: conv.error }) }; continue; }
     const w = p.variantes.find((x) => igualTalle(x.talle, conv.talle));
-    out[t.talle] = w ? { destino: verTalle(w.talle), manual: false, enShopify } : { destino: '', manual: false, enShopify, problema: `no existe el talle ${conv.talle} en Shopify` };
+    out[t.talle] = w ? { destino: verTalle(w.talle), manual: false, enShopify }
+      : talleCreable(marca, t.talle, conv.talle, p, descripcion) ? { destino: conv.talle, manual: false, enShopify, nuevo: true }
+      : { destino: '', manual: false, enShopify, problema: `no existe el talle ${conv.talle} en Shopify` };
   }
   return out;
 }
@@ -521,7 +540,7 @@ export function refRemito(codigo: string, talles: string[], marca: Marca | null)
 }
 
 function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefined, ren: RenglonFactura | undefined,
-  pendientes: Record<string, OrdenPendienteId[]> | undefined, modo: ModoVenta, pack = 1, tabla = '', elegidos: Readonly<Record<string, string>> = {}): OpcionCarga {
+  pendientes: Record<string, OrdenPendienteId[]> | undefined, modo: ModoVenta, pack = 1, tabla = '', elegidos: Readonly<Record<string, string>> = {}, idLocationId?: string | null): OpcionCarga {
   if (!p) return { clave: 'falta', etiqueta: 'Producto que no pude leer', accion: null, bloqueo: 'No pude leer ese producto en Shopify.', avisos: [] };
   const avisos: string[] = [];
   const base = { clave: `repo:${p.id}`, etiqueta: `Sumar el stock en «${p.titulo}»`, avisos };
@@ -531,6 +550,8 @@ function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefi
   const problemas: string[] = [];
   let elegir = false;
   const manuales: string[] = [];
+  // Talles que no existen y se crean solos (10-dic-2026, gax, A13468C).
+  const nuevos: { talle: string; cantidad: number; talles: string[] }[] = [];
   for (const t of fila.talles ?? []) {
     if (!(t.cantidad > 0)) continue;
     // El talle de Shopify elegido a mano (19-nov-2026) manda sobre la conversión.
@@ -541,6 +562,12 @@ function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefi
     const vs = p.variantes.filter((v) => igualTalle(v.talle, conv.talle));
     const como = conv.talle === t.talle ? t.talle : `${t.talle} (en Shopify ${conv.talle})`;
     if (aMano && !igualTalle(aMano, t.talle)) manuales.push(`${t.talle} → ${verTalle(vs[0]?.talle ?? aMano)}`);
+    if (!vs.length && !aMano && talleCreable(marca, t.talle, conv.talle, p, descripcion)) {
+      const ya = nuevos.find((x) => igualTalle(x.talle, conv.talle));
+      if (ya) { ya.cantidad += t.cantidad; if (!ya.talles.includes(t.talle)) ya.talles.push(t.talle); }
+      else nuevos.push({ talle: conv.talle, cantidad: t.cantidad, talles: [t.talle] });
+      continue;
+    }
     if (!vs.length) { problemas.push(`no existe el talle ${como}`); elegir = true; continue; }
     if (vs.length > 1) { problemas.push(`hay dos variantes del talle ${como}`); continue; }
     if (!vs[0].seguimiento || !vs[0].inventoryItemId) { problemas.push(`el talle ${como} no lleva control de stock`); continue; }
@@ -599,7 +626,12 @@ function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefi
   if (otras.length) avisos.push(`También hay ventas pendientes en iD que no descuento: ${otras.join(', ')}. Revisalas a mano.`);
   // Todo vendido en iD: no se suma stock, pero el precio y el costo de la factura se actualizan igual
   // (12-nov-2026, gax: «no saques lo del precio, es importante actualizarlo igual»).
-  const vendidoTodo = !lineas.length;
+  // Los talles nuevos: SKU código-talle (los que ya tiene suelen llevar el código de barras, que la factura no trae).
+  const codigo = fila.codigo.trim().toUpperCase();
+  const crear = nuevos.map((x) => ({ talle: x.talle, sku: `${codigo}-${x.talle}`, suma: x.cantidad }));
+  const skuOcupado = crear.find((x) => p.variantes.some((v) => v.sku.trim().toUpperCase() === x.sku));
+  if (skuOcupado) return { ...base, accion: null, bloqueo: `El talle ${skuOcupado.talle} no existe en «${p.titulo}», pero el SKU ${skuOcupado.sku} ya lo tiene otro talle: corregilo en Shopify y armá la carga de nuevo.` };
+  const vendidoTodo = !lineas.length && !crear.length;
   for (const l of lineas) if (l.actual === null) avisos.push(`Talle ${l.talle}: no está dado de alta en ${SUCURSAL_CARGA_ID}; se da de alta con ${l.suma}.`);
   if (p.estado !== 'ACTIVE') avisos.push(`El producto está ${p.estado === 'DRAFT' ? 'en borrador' : 'archivado'} en Shopify: se le suma igual el stock.`);
   // Pack: la factura trae el precio del pack entero; el costo y el margen van por unidad.
@@ -608,6 +640,11 @@ function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefi
     return { ...base, ...sep, accion: null, bloqueo: 'Todo lo que llegó ya está vendido en iD: separalo para esas órdenes. No queda nada para sumar en Martínez ni precio o costo para cambiar.' };
   }
   if (vendidoTodo) avisos.push('Todo lo que llegó ya está vendido en iD: no se suma stock en Martínez, pero se actualizan el precio y el costo.');
+  if (crear.length && !ajuste) return { ...base, ...sep, accion: null, bloqueo: `No existe${crear.length > 1 ? 'n' : ''} el talle ${crear.map((x) => x.talle).join(', ')} en «${p.titulo}» y la factura no trae el precio de lista: no sé con qué costo crearlo. Crealo en Shopify y armá la carga de nuevo.` };
+  if (crear.length && ajuste) {
+    const precio = ajuste.precio ?? ajuste.precioActual;
+    avisos.push(`No existe${crear.length > 1 ? 'n' : ''} en «${p.titulo}» el talle ${crear.map((x) => `${x.talle} (${x.suma} u.)`).join(', ')}: se crea${crear.length > 1 ? 'n' : ''} con ${precio ? `el precio de la curva (${fmt(precio)})` : 'el precio de la curva'}, el costo de la factura (${fmt(ajuste.costoNuevo)}) y SKU ${crear.map((x) => x.sku).join(', ')}. El stock va a ${SUCURSAL_CARGA_ID}${idLocationId ? ' y en iD queda dado de alta en 0' : ''}.`);
+  }
   if (!ajuste) avisos.push('La factura no trae el precio de lista de este artículo: no reviso el margen ni el costo.');
   else {
     for (const c of ajuste.conservan) if (c.motivo) avisos.push(`Talle ${c.talle}: ya tenía ${c.stock} en Martínez y ${c.motivo}. Conserva su costo: revisalo a mano.`);
@@ -617,8 +654,9 @@ function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefi
     }
   }
   // La tabla elegida (producto sin etiqueta TABLA DE TALLE) se le agrega al cargar.
-  const etiquetar = marca === 'converse' && tabla && !tablaDeEtiqueta(p.etiquetas) && lineas.length ? { etiquetas: [tabla] } : {};
-  return { ...base, ...sep, accion: { tipo: 'reposicion', productoId: p.id, titulo: p.titulo, lineas, etiquetar: false, ...etiquetar, ...(ajuste ? { ajuste } : {}), ...sepAccion, ...(mover.length ? { mover } : {}), ...(pack > 1 ? { pack } : {}) } };
+  const etiquetar = marca === 'converse' && tabla && !tablaDeEtiqueta(p.etiquetas) && (lineas.length || crear.length) ? { etiquetas: [tabla] } : {};
+  const conCrear = crear.length ? { crear, ...(idLocationId ? { ceroEn: [idLocationId] } : {}) } : {};
+  return { ...base, ...sep, accion: { tipo: 'reposicion', productoId: p.id, titulo: p.titulo, lineas, etiquetar: false, ...etiquetar, ...(ajuste ? { ajuste } : {}), ...sepAccion, ...(mover.length ? { mover } : {}), ...(pack > 1 ? { pack } : {}), ...conCrear } };
 }
 
 /** Marca de un código de iD que no está en Shopify: Le Coq usa L + 2 letras + números o 7 números; lo demás, Converse. */
@@ -832,8 +870,8 @@ export function planCargaId(r: ResultadoFactura, estado: EstadoCargaId, cargas: 
     // Sin talles en el remito, cada talle escrito ya es el de Shopify.
     const elegidos = sinTalleRemito ? Object.fromEntries(enShop.map((t) => [t, t])) : destinos.get(c.codigo) ?? {};
     const dest = ids.length === 1 && !sinTalleRemito ? destinosId(c, descripcion, estado.productos[ids[0]], tabla?.elegida ?? '', elegidos) : null;
-    if (dest && base.talles) base.talles = base.talles.map((t) => (dest[t.talle] ? { ...t, destino: dest[t.talle].destino, destinoManual: dest[t.talle].manual, enShopify: dest[t.talle].enShopify, ...(dest[t.talle].problema ? { problema: dest[t.talle].problema } : {}) } : t));
-    const opciones = ids.map((id) => opcion(c, descripcion, estado.productos[id], ren, estado.pendientesId, modos.get(c.codigo) ?? 'pasar', n, tabla?.elegida ?? '', ids.length === 1 ? elegidos : {}));
+    if (dest && base.talles) base.talles = base.talles.map((t) => (dest[t.talle] ? { ...t, destino: dest[t.talle].destino, destinoManual: dest[t.talle].manual, enShopify: dest[t.talle].enShopify, ...(dest[t.talle].nuevo ? { nuevo: true } : {}), ...(dest[t.talle].problema ? { problema: dest[t.talle].problema } : {}) } : t));
+    const opciones = ids.map((id) => opcion(c, descripcion, estado.productos[id], ren, estado.pendientesId, modos.get(c.codigo) ?? 'pasar', n, tabla?.elegida ?? '', ids.length === 1 ? elegidos : {}, estado.idLocationId));
     if (c.retirado && !cambiadas.length) {
       for (const o of opciones) o.avisos.push(n > 1
         ? `Salieron ${c.retirado} para órdenes (marca a mano en el remito): las cuento como unidades sueltas del pack y no se suman. Si salió el pack entero, corregí la cantidad.`
