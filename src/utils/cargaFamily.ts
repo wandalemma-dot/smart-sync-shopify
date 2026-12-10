@@ -411,7 +411,11 @@ export interface NoEntroCarga {
   aviso?: string;
 }
 /** Unidades de esta entrega que se lleva una orden de iD: separadas, pasadas a Martínez o ya retiradas («-1»). */
-export interface CubiertaOrden { orden: string; lineaId: string; cantidad: number; como: 'separar' | 'pasar' | 'retirado' }
+export interface CubiertaOrden {
+  orden: string; lineaId: string; cantidad: number; como: 'separar' | 'pasar' | 'retirado';
+  /** Código y talle como vienen en el remito («A16405C US 3.5»), para encontrarlo al separar (10-dic-2026). */
+  remito?: string;
+}
 /** Una venta de iD que pasa a prepararse desde Martínez después de sumar el stock. */
 export interface MoverVenta { talle: string; orden: string; cantidad: number; foId: string; lineaId: string; /** Para dejar iD como estaba (gax, 12-nov-2026). */ inventoryItemId?: string }
 export interface ReposicionFamily {
