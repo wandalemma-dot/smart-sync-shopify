@@ -882,7 +882,7 @@ export default function ControlFacturas() {
       // mostrar las ventas que lo esperan.
       const faltan = dis ? [] : noEntroDeEntrega(r.factura.id, d, p);
       const codigos = [...r.checklist.map((c) => c.codigo), ...faltan.map((x) => x.codigo)];
-      const estado = await leerEstadoCargaId(codigos, shopifyGraphQL, dis ? { ventasId: false, pos: true } : {});
+      const estado = await leerEstadoCargaId(codigos, shopifyGraphQL, dis ? { ventasId: false, pos: true } : { pos: true });
       if (!sigue(p)) return;
       setDatos({ ...VACIO, ...d });
       // Lo que ya se sacó antes porque no llegó sigue sacado (queda guardado).
@@ -928,14 +928,6 @@ export default function ControlFacturas() {
     const b = baseCarga.current;
     if (!b) return;
     setPlanCarga(planDe(b));
-  }
-
-  /** Lo vendido en iD: separarlo (por defecto), cargarlo igual (si ya se separó antes) o cargarlo y pasar la venta a Martínez. */
-  function modoVenta(codigo: string, modo: ModoVenta) {
-    const b = baseCarga.current;
-    if (!b) return;
-    if (modo === 'separar') b.modos.delete(codigo); else b.modos.set(codigo, modo);
-    rearmar();
   }
 
   /** Cantidad escrita a mano para un talle (12-nov-2026, gax): viene la del remito y se puede cambiar antes de confirmar. */
@@ -1313,7 +1305,7 @@ export default function ControlFacturas() {
         onQuitar: (codigo, quitar) => quitarArticulo(r.factura.id, codigo, quitar),
         onArmar: () => armarCarga(r), onConfirmar: (e) => planCarga && confirmarCarga(r, planCarga, e),
         onCancelar: () => setPlanCarga(null), onLiberar: (codigo, c) => liberarCarga(r.factura.id, codigo, c), onCantidad: cantidadCarga,
-        ...(prov === 'id' ? { onModoVenta: modoVenta, onPack: packCarga, onTabla: tablaCarga, onTalleId: destinoCarga, explicacion: EXPLICA_ID } : prov === 'target' ? { onColores: coloresCarga, explicacion: EXPLICA_TARGET } : {
+        ...(prov === 'id' ? { onPack: packCarga, onTabla: tablaCarga, onTalleId: destinoCarga, explicacion: EXPLICA_ID } : prov === 'target' ? { onColores: coloresCarga, explicacion: EXPLICA_TARGET } : {
           onTabla: tablaCarga, onDestino: destinoCarga, onSku: skuCarga, onQuitarTalle: quitarTalle,
           onMailSolo: () => planCarga && armarMailTalles(r, planCarga, [], prov), explicacion: EXPLICA_DISTRINANDO,
         }),
@@ -1502,7 +1494,7 @@ function estadoRenglon(x: ControlRenglon, nombrePedido: (id: string) => string, 
 }
 
 
-const EXPLICA_ID = 'Lo que llegó (el remito, menos lo que salió para órdenes y lo que ya está vendido en iD, que se separa) se SUMA al stock de Martínez; el stock de iD lo lleva la sincronización. Antes de sumar, el costo de la factura va a los talles que llegan y a los que están en 0 en Martínez (si un talle que llega ya tenía stock, lleva el promedio ponderado), y si el margen no llega al 50% hay que poner un precio nuevo para toda la curva. Lo que viene en packs (X6 en la factura, en el nombre de Shopify o en la lista de packs de la plantilla de iD) se carga por unidad, con el costo dividido. Una zapatilla Converse sin la etiqueta TABLA DE TALLE no se carga hasta que elijas su tabla (mirá la caja): la elegida se agrega a las etiquetas. Los productos que no están en Shopify se crean desde Sincronización.';
+const EXPLICA_ID = 'Lo que llegó (el remito, menos lo que salió para órdenes con la marca «-1») se SUMA al stock de Martínez; lo que ya está vendido en iD se suma igual y esa venta pasa sola a prepararse desde Martínez. El stock de iD lo lleva la sincronización. Antes de sumar, el costo de la factura va a los talles que llegan y a los que están en 0 en Martínez (si un talle que llega ya tenía stock, lleva el promedio ponderado), y si el margen no llega al 50% hay que poner un precio nuevo para toda la curva. Lo que viene en packs (X6 en la factura, en el nombre de Shopify o en la lista de packs de la plantilla de iD) se carga por unidad, con el costo dividido. Una zapatilla Converse sin la etiqueta TABLA DE TALLE no se carga hasta que elijas su tabla (mirá la caja): la elegida se agrega a las etiquetas. Los productos que no están en Shopify se crean desde Sincronización.';
 const EXPLICA_TARGET = 'Lo que llegó (el remito) se SUMA al stock de Martínez. Target no trae talles: un producto por código. Los que no están en Shopify se crean (activos y en Point of Sale) con el nombre de la factura (lo podés cambiar), la marca del producto, las etiquetas «Target» y el código, SKU = código, precio = lista × 2 y costo = lista menos la bonificación de esa factura. Si un artículo viene en varios colores, tocá «🎨 Viene en varios colores»: cada color se crea como un producto aparte (nombre + color, SKU código-COLOR) y la suma de los colores tiene que dar lo que llegó. Los que ya están (con la etiqueta «Target») suman stock y costo nuevo (promedio ponderado si ya había stock); si el precio no llega a la lista × 2 hay que poner uno nuevo.';
 const EXPLICA_DISTRINANDO = 'Lo que llegó (el remito) se SUMA al stock de Martínez. Cada talle US entra en el talle de Shopify que da el SKU del proveedor, el AR que informa la nota o la tabla de talle que elijas; al lado de cada talle podés escribir otro si entró en otro. La tabla elegida se agrega a las etiquetas. Los talles que no existen se crean (SKU del proveedor, precio de la curva, costo de la factura) y los modelos nuevos se crean con precio Reebok (Mayorista × 1,8755, terminado en 999). Antes de sumar, el costo de la factura va a los talles que llegan y a los que están en 0 en Martínez (con stock: promedio ponderado). Por ahora solo Reebok calzado.';
 
@@ -1534,7 +1526,6 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
     onCancelar: () => void; onLiberar: (codigo: string, c: CargaFamily) => void; onCantidad: (codigo: string, talle: string, n: number) => void;
     explicacion: string;
     /** iD: lo vendido en iD y las unidades por pack escritas a mano. */
-    onModoVenta?: (codigo: string, modo: ModoVenta) => void;
     onPack?: (codigo: string, n: number | undefined) => void;
     /** Target: colores de un artículo (cada uno un producto aparte). */
     onColores?: (codigo: string, colores: ColorTarget[] | null) => void;
@@ -1683,7 +1674,7 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
         </div>)}
       </div>}
       {carga?.plan && <PanelCarga plan={carga.plan} ocupado={ocupado} onConfirmar={carga.onConfirmar} onCancelar={carga.onCancelar} sucursal={SUCURSAL_CARGA_ID}
-        onModoVenta={carga.onModoVenta} onCantidad={carga.onCantidad} onTabla={carga.onTabla} onDestino={carga.onDestino} onTalleId={carga.onTalleId} sinTildar
+        onCantidad={carga.onCantidad} onTabla={carga.onTabla} onDestino={carga.onDestino} onTalleId={carga.onTalleId} sinTildar
         onSku={carga.onSku} onQuitarTalle={carga.onQuitarTalle} onQuitar={carga.onQuitar} onMailSolo={carga.onMailSolo} onPack={carga.onPack} onColores={carga.onColores}
         explicacion={carga.explicacion} />}
       <TarjetasTrello ids={r.pedidosCubiertos} pedidos={pedidos}>

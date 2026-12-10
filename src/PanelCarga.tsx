@@ -8,7 +8,7 @@
 // ============================================================================
 import { useState, type CSSProperties } from 'react';
 import { fmt } from './utils/controlFacturas';
-import { bajaConMargen, fotosFaltantes, leerPrecio, precioAEscribir, sugeridoBaja, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type ModoVenta, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type TalleBloqueado, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
+import { bajaConMargen, fotosFaltantes, leerPrecio, precioAEscribir, sugeridoBaja, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type TalleBloqueado, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
 import { margenPct } from './utils/margen';
 import { ordenesQueSalen, textoNoEntraron, type OrdenQueSale } from './utils/cargaId';
 import { Copiar } from './EntregasPartes';
@@ -22,11 +22,10 @@ const COLOR_ITEM = { listo: 'inherit', elegir: '#fbbf24', bloqueado: '#f87171', 
 const VERDE = '#34d399', AMARILLO = '#fbbf24', ROJO = '#f87171', VIOLETA = '#a78bfa', NARANJA = '#fb923c';
 type Eleccion = EleccionesCarga[string];
 
-export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, explicacion, onModoVenta, onCantidad, onTabla, onDestino, onTalleId, sinTildar, onSku, onQuitarTalle, onQuitar, onMailSolo, onPack, onColores }: {
+export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, explicacion, onCantidad, onTabla, onDestino, onTalleId, sinTildar, onSku, onQuitarTalle, onQuitar, onMailSolo, onPack, onColores }: {
   plan: PlanCarga; ocupado: boolean; onConfirmar: (e: EleccionesCarga) => void; onCancelar: () => void;
   sucursal: string; explicacion: string;
   /** iD: lo vendido en iD se separa; «cargarlo igual» lo suma (si ya se separó antes); «pasar» lo suma y mueve la venta a Martínez. */
-  onModoVenta?: (codigo: string, modo: ModoVenta) => void;
   /** iD (12-nov-2026, gax: «yo los voy seleccionando, así los voy controlando»): empiezan destildados. */
   sinTildar?: boolean;
   /** iD (12-nov-2026, gax): la cantidad de cada talle viene sola y se puede escribir a mano. */
@@ -82,7 +81,7 @@ export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, e
       {plan.items.map((it) => quitados.has(it.codigo)
         ? <Quitado key={it.codigo} it={it} ocupado={ocupado} onVolver={onQuitar && (() => onQuitar(it.codigo, false))} />
         : <FilaCarga key={it.codigo} it={it} eleccion={efectivas[it.codigo]} onElegir={(c) => elegir(it.codigo, c)} sinTildar={sinTildar}
-          onModoVenta={onModoVenta && ((m) => onModoVenta(it.codigo, m))} onCantidad={onCantidad && ((t, n) => onCantidad(it.codigo, t, n))}
+          onCantidad={onCantidad && ((t, n) => onCantidad(it.codigo, t, n))}
           onTabla={onTabla && ((t) => onTabla(it.codigo, t))} onDestino={onDestino && ((t, d) => onDestino(it.codigo, t, d))}
           onTalleId={onTalleId && ((t, d) => onTalleId(it.codigo, t, d))}
           onSku={onSku && ((t, k) => onSku(it.codigo, t, k))} onQuitarTalle={onQuitarTalle && ((t) => onQuitarTalle(it.codigo, t))}
@@ -173,8 +172,8 @@ export function NoEntraron({ items, factura }: { items: NoEntroCarga[]; factura:
 /** Con una sola cosa para hacer, una casilla deja dejarlo para otro día (lo que no llegó todavía). */
 const esCasilla = (it: ItemCarga) => it.estado === 'listo' && it.opciones.length === 1;
 
-function FilaCarga({ it, eleccion, onElegir, onModoVenta, onCantidad, onTabla, onDestino, onTalleId, onSku, onQuitarTalle, onQuitar, ocupado, sinTildar, onPack, onColores }: {
-  it: ItemCarga; eleccion?: Eleccion; onElegir: (c: Partial<Eleccion>) => void; onModoVenta?: (m: ModoVenta) => void;
+function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onTalleId, onSku, onQuitarTalle, onQuitar, ocupado, sinTildar, onPack, onColores }: {
+  it: ItemCarga; eleccion?: Eleccion; onElegir: (c: Partial<Eleccion>) => void;
   onCantidad?: (talle: string, n: number) => void; onTabla?: (tabla: string) => void; onDestino?: (talle: string, destino: string) => void;
   onTalleId?: (talle: string, destino: string) => void;
   onSku?: (talle: string, sku: string) => void; onQuitarTalle?: (talle: string) => void; onQuitar?: () => void;
@@ -210,20 +209,19 @@ function FilaCarga({ it, eleccion, onElegir, onModoVenta, onCantidad, onTabla, o
       {onCantidad && onDestino && it.talles?.length ? <TallesFilas it={it} a={a} ocupado={ocupado} onCantidad={onCantidad} onDestino={onDestino} onSku={onSku} onQuitarTalle={onQuitarTalle} /> : null}
       {onCantidad && !onDestino && it.talles?.length ? <>
         {onPack && (it.pack || packAbierto) ? <PackFila pack={it.pack} disabled={ocupado} onCambio={onPack} /> : null}
-        <div style={{ marginTop: 4, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-          <span style={{ opacity: 0.8 }}>Llegó para cargar{it.pack && it.pack.unidades > 1 ? ' (en unidades)' : ''}:</span>
-          {it.talles.map((t) => <span key={t.talle} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-            {t.yaCargado ? <YaCargado talle={t.talle} y={t.yaCargado} />
-              : <CantidadTalle talle={t.talle} cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} />}
-            {onTalleId && t.enShopify?.length && t.cantidad > 0 && !t.yaCargado ? <TalleShopify talle={t.talle} destino={t.destino ?? ''} manual={!!t.destinoManual} problema={t.problema}
-              opciones={t.enShopify} disabled={ocupado} onCambio={(d) => onTalleId(t.talle, d)} /> : null}
-          </span>)}
-          {onPack && !it.pack && !packAbierto && <button style={{ ...enlace, fontSize: '0.8rem', opacity: 0.85 }} disabled={ocupado}
-            title="Si la factura cobra un pack con varias unidades, escribí cuántas trae" onClick={() => setPackAbierto(true)}>¿Viene en pack?</button>}
-        </div>
+        {onTalleId ? <TallesFilasId it={it} a={a ?? sep?.accion} ocupado={ocupado} onCantidad={onCantidad} onTalleId={onTalleId} />
+          : <div style={{ marginTop: 4, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ opacity: 0.8 }}>Llegó para cargar{it.pack && it.pack.unidades > 1 ? ' (en unidades)' : ''}:</span>
+            {it.talles.map((t) => <span key={t.talle} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+              {t.yaCargado ? <YaCargado talle={t.talle} y={t.yaCargado} />
+                : <CantidadTalle talle={t.talle} cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} />}
+            </span>)}
+          </div>}
+        {onPack && !it.pack && !packAbierto && <div style={{ marginTop: 2 }}><button style={{ ...enlace, fontSize: '0.8rem', opacity: 0.85 }} disabled={ocupado}
+          title="Si la factura cobra un pack con varias unidades, escribí cuántas trae" onClick={() => setPackAbierto(true)}>¿Viene en pack?</button></div>}
       </> : null}
       {it.tabla && <TablaTalle t={it.tabla} onTabla={onTabla} ocupado={ocupado} />}
-      {sep?.separar?.length ? <Separar op={sep} onModoVenta={onModoVenta} ocupado={ocupado} /> : null}
+      {sep?.separar?.length ? <Separar op={sep} /> : null}
       {it.motivo && <div style={{ color: COLOR_ITEM[it.estado], marginTop: 2 }}>{it.estado === 'bloqueado' ? '⛔ ' : ''}{it.motivo}</div>}
       {it.opciones.filter((o) => o.bloqueo && it.opciones.length > 1).map((o) => <div key={o.clave} style={{ opacity: 0.75 }}>· {o.etiqueta}: {o.bloqueo}</div>)}
       {onColores && it.coloresPosibles && it.estado !== 'cargado' ? <Colores it={it} op={it.opciones.find((o) => o.partes)} titulo={eleccion?.titulo} disabled={ocupado} onColores={onColores} onTitulo={(titulo) => onElegir({ titulo })}
@@ -236,7 +234,7 @@ function FilaCarga({ it, eleccion, onElegir, onModoVenta, onCantidad, onTabla, o
           {a.vendor ? `Marca ${a.vendor} · ` : ''}Tipo {a.productType}{a.precioEditable ? '' : ` · precio ${fmt(a.precio)}`}{a.lista ? (a.precio > Math.round(a.lista * 2) ? ` (lista ${fmt(a.lista)} × 2 = ${fmt(Math.round(a.lista * 2))} no llega al 50%: subido)` : ` (lista ${fmt(a.lista)} × 2)`) : ''} · costo {fmt(a.costo)}{a.lista && a.bonificacion ? ` (lista − ${a.bonificacion}%)` : ''}{a.lista ? ` · margen ${pct(margenPct(a.precio, a.costo))}` : ''} · {a.variantes.map((v) => `${v.talle === 'Default Title' ? 'sin talle' : v.talle}:${v.cantidad}`).join(' ')} · SKU {a.variantes[0]?.sku}{a.variantes.length > 1 ? '…' : ''} · etiquetas {a.etiquetas.join(', ')}
         </div>
       </div>}
-      {a?.tipo === 'reposicion' && !op?.partes && <Reposicion a={a} enFilas={onDestino && onCantidad && it.talles?.length ? it.talles.map((t) => t.destino ?? '') : []} />}
+      {a?.tipo === 'reposicion' && !op?.partes && <Reposicion a={a} enFilas={onCantidad && (onDestino || onTalleId) && it.talles?.length ? it.talles.map((t) => t.destino ?? '') : []} />}
       {a?.tipo === 'reposicion' && !op?.partes && a.ajuste && <Ajuste a={a.ajuste} precio={eleccion?.precio} onPrecio={(precio) => onElegir({ precio })} />}
       {op?.avisos.map((x, i) => <div key={i} style={{ color: AMARILLO, marginTop: 6, fontSize: '0.8rem' }}>⚠️ {x}</div>)}
       </div>
@@ -466,6 +464,42 @@ function TallesFilas({ it, a, ocupado, onCantidad, onDestino, onSku, onQuitarTal
   );
 }
 
+/**
+ * iD (10-dic-2026, gax: «está un poco confuso lo de los talles… tal vez en fila quede mejor»): como Distrinando,
+ * un talle por fila con lo que llegó (editable), el talle de Shopify donde entra y cómo queda el stock de Martínez.
+ */
+function TallesFilasId({ it, a, ocupado, onCantidad, onTalleId }: {
+  it: ItemCarga; a: Repo | AltaFamily | null | undefined; ocupado: boolean;
+  onCantidad: (talle: string, n: number) => void; onTalleId?: (talle: string, destino: string) => void;
+}) {
+  const repo = a?.tipo === 'reposicion' ? a : undefined;
+  const alta = a?.tipo === 'alta';
+  const th: CSSProperties = { textAlign: 'left', fontWeight: 600, fontSize: '0.76rem', opacity: 0.7, padding: '2px 16px 4px 0', whiteSpace: 'nowrap' };
+  const td: CSSProperties = { padding: '4px 16px 4px 0', borderTop: '1px solid rgba(255,255,255,0.08)', whiteSpace: 'nowrap', verticalAlign: 'middle' };
+  return (
+    <div style={{ marginTop: 6, overflowX: 'auto' }}>
+      <table style={{ borderCollapse: 'collapse' }}>
+        <thead><tr>
+          <th style={th}>Talle que llegó</th><th style={th}>{it.pack && it.pack.unidades > 1 ? 'Unidades' : 'Cantidad'}</th><th style={th}>Talle en Shopify</th>{repo || alta ? <th style={th}>Stock en Martínez</th> : null}
+        </tr></thead>
+        <tbody>{(it.talles ?? []).map((t) => (
+          <tr key={t.talle}>
+            <td style={td}><strong>{t.talle}</strong></td>
+            <td style={td}>{t.yaCargado ? <YaCargado talle={t.talle} sinTalle y={t.yaCargado} />
+              : <CantidadTalle talle={t.talle} sinTalle cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} />}</td>
+            <td style={td}>{onTalleId && t.enShopify?.length && t.cantidad > 0 && !t.yaCargado
+              ? <TalleShopify enFila talle={t.talle} destino={t.destino ?? ''} manual={!!t.destinoManual} problema={t.problema}
+                opciones={t.enShopify} disabled={ocupado} onCambio={(d) => onTalleId(t.talle, d)} />
+              : t.destino ? <strong>{t.destino}</strong>
+              : t.problema ? <span style={{ color: NARANJA, fontSize: '0.78rem' }}>{t.problema}</span> : '—'}</td>
+            {repo ? <td style={td}>{t.cantidad > 0 || t.yaCargado ? stockDe(repo, t.destino) : '—'}</td> : alta ? <td style={td}>{t.cantidad > 0 ? `nuevo con ${t.cantidad}` : '—'}</td> : null}
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  );
+}
+
 /** Distrinando: la tabla de talle del modelo. Las que no coinciden con lo que informa el proveedor no se pueden elegir. */
 function TablaTalle({ t, onTabla, ocupado }: { t: TablaItem; onTabla?: (tabla: string) => void; ocupado: boolean }) {
   const falta = t.hace && !t.elegida;
@@ -633,18 +667,20 @@ function PackFila({ pack, disabled, onCambio }: { pack?: PackCarga; disabled: bo
  * en qué talle de Shopify entra lo que llegó, elegido de los que tiene hoy el producto. Viene el automático (la
  * conversión de siempre); si no existe en Shopify, queda vacío y hay que elegirlo. Volver al automático: «automático».
  */
-function TalleShopify({ talle, destino, manual, problema, opciones, disabled, onCambio }: {
+function TalleShopify({ talle, destino, manual, problema, opciones, disabled, onCambio, enFila }: {
   talle: string; destino: string; manual: boolean; problema?: string; opciones: string[]; disabled: boolean; onCambio: (d: string) => void;
+  /** En la tabla de talles: siempre el desplegable, sin «→ en Shopify». */
+  enFila?: boolean;
 }) {
   // Un talle que se ve igual en Shopify no hace falta repetirlo: solo se muestra si cambia, falta o se eligió a mano.
   const igual = !manual && destino && destino.replace(',', '.').toUpperCase() === talle.replace(',', '.').toUpperCase();
   const [abierto, setAbierto] = useState(false);
-  if (igual && !abierto) {
+  if (igual && !abierto && !enFila) {
     return <button style={{ ...enlace, fontSize: '0.75rem', opacity: 0.7 }} disabled={disabled} title={`Entra en el talle ${destino} de Shopify. Tocá para elegir otro.`} onClick={() => setAbierto(true)}>cambiar talle</button>;
   }
   return (
     <label style={{ display: 'inline-flex', gap: 3, alignItems: 'center' }} title={problema ? `El ${talle}: ${problema}. Elegí en qué talle de Shopify entra.` : `Talle de Shopify donde entra el ${talle}`}>
-      <span style={{ opacity: 0.75 }}>→ en Shopify</span>
+      {!enFila && <span style={{ opacity: 0.75 }}>→ en Shopify</span>}
       <select value={destino} disabled={disabled} aria-label={`Talle de Shopify para ${talle}`} onChange={(ev) => onCambio(ev.target.value)}
         style={{ ...inputSt, padding: '2px 4px', borderColor: manual ? AMARILLO : !destino ? NARANJA : undefined }}>
         {!destino && <option value="">¿qué talle?</option>}
@@ -697,38 +733,17 @@ function CantidadTalle({ talle, cantidad, original, disabled, onCambio, sinTalle
 }
 
 /**
- * Cartel «vendido en iD» (12-nov-2026, gax): por defecto se separa y no se suma a Martínez. «Cargar y pasar la
- * venta a Martínez» suma todo y, después, la orden pasa a prepararse desde Martínez. El botón «Ya lo separé antes:
- * cargarlo igual» se sacó el 20-nov-2026 (gax): se confundía con «cargar» y dejaba la orden esperando en iD con el
- * par sumado en Martínez. Lo ya separado se marca «-1» en el remito.
+ * Cartel «vendido en iD». Desde el 10-dic-2026 (gax: «sacá estos botones y hacelo automáticamente») ya no hay
+ * botones: lo que llegó y ya está vendido en iD se suma a Martínez y la venta pasa sola a Martínez al cargar.
+ * Las preparaciones que Shopify tiene «en preparación» en iD no se pueden mover: esas unidades se separan.
+ * Lo ya retirado antes se marca «-1» en el remito.
  */
-function Separar({ op, onModoVenta, ocupado }: { op: OpcionCarga; onModoVenta?: (m: ModoVenta) => void; ocupado: boolean }) {
+function Separar({ op }: { op: OpcionCarga }) {
   const xs = op.separar ?? [];
-  const u = xs.reduce((s, x) => s + x.cantidad, 0);
-  const modo = op.modoVenta ?? (op.separarAplicado ? 'separar' : 'igual');
-  // 20-nov-2026 (gax): los dos botones siempre a la vista; separar en amarillo y pasar a Martínez en verde.
-  // El elegido va relleno (con ✓); el otro, solo con el borde de su color.
-  const boton = (m: ModoVenta, texto: string, titulo: string, color: string, habilitado = true) => {
-    const elegido = modo === m;
-    return (
-      <button key={m} aria-pressed={elegido} disabled={ocupado || !habilitado} title={titulo} onClick={() => onModoVenta?.(m)}
-        style={{ ...botonChico, padding: '3px 10px', opacity: habilitado ? 1 : 0.5, border: `1px solid ${color}`,
-          background: elegido ? color : 'transparent', color: elegido ? '#111827' : color, fontWeight: elegido ? 700 : 500 }}>
-        {elegido ? '✓ ' : ''}{texto}
-      </button>
-    );
-  };
-  const sinMover = !op.movibles;
+  const pasa = op.modoVenta === 'pasar' && !!op.movibles;
   return (
     <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 6, borderLeft: `4px solid ${VIOLETA}`, background: 'rgba(167,139,250,0.12)' }}>
-      {modo === 'separar' && <><strong>🏷️ Vendido en iD: separá {u} u. antes de cargar</strong> — {textoSeparar(xs)}. No se suman a Martínez.</>}
-      {modo === 'igual' && <><strong>🏷️ Vendido en iD ({u} u.)</strong> — {textoSeparar(xs)}. Elegiste cargarlo igual: se suma todo a Martínez.</>}
-      {modo === 'pasar' && <><strong>🔀 Vendido en iD ({u} u.)</strong> — {textoSeparar(xs)}. Elegiste cargarlo y pasar la venta a Martínez: se suma a Martínez y, después de cargar, esa orden se prepara desde Martínez.</>}
-      {onModoVenta && <div style={{ marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        {boton('separar', 'Separar: sale desde iD (no se suma)', 'No se suma a Martínez: se separa para esas órdenes y salen desde iD', AMARILLO)}
-        {boton('pasar', 'Cargar y pasar la venta a Martínez',
-          sinMover ? 'En Shopify esa preparación figura en curso en iD: no se puede mover desde la app' : 'Se suma a Martínez y la venta pasa a prepararse desde Martínez', VERDE, !sinMover)}
-      </div>}
+      <strong>🔀 Vendido en iD</strong>: {textoSeparar(xs)}. {pasa ? <strong>Se pasa a Martínez.</strong> : 'Figura «en preparación» en iD: no se puede pasar a Martínez, sale desde iD.'}
     </div>
   );
 }

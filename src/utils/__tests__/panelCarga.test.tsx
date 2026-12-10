@@ -34,22 +34,20 @@ describe('vista previa de la carga: casillas', () => {
   });
 });
 
-describe('vista previa de la carga: vendido en iD', () => {
+describe('vista previa de la carga: vendido en iD (10-dic-2026, sin botones)', () => {
   const conVenta = (movibles: number) => ({
-    ...plan, items: [{ ...plan.items[0], opciones: [{ ...plan.items[0].opciones[0], modoVenta: 'separar', separarAplicado: true, movibles,
+    ...plan, items: [{ ...plan.items[0], opciones: [{ ...plan.items[0].opciones[0], modoVenta: 'pasar', separarAplicado: false, movibles,
       separar: [{ talle: 'XXL', cantidad: 1, ordenes: [{ nombre: '#210855', cantidad: 1 }] }] }] }],
   }) as unknown as PlanCarga;
   const html = (p: PlanCarga) => renderToStaticMarkup(
-    <PanelCarga plan={p} ocupado={false} onConfirmar={() => undefined} onCancelar={() => undefined} sucursal="DEPOSITO MARTINEZ" explicacion="" sinTildar onModoVenta={() => undefined} />);
-  it('ofrece solo separar o pasar la venta a Martínez (aun sin tildar), sin «cargarlo igual»', () => {
+    <PanelCarga plan={p} ocupado={false} onConfirmar={() => undefined} onCancelar={() => undefined} sucursal="DEPOSITO MARTINEZ" explicacion="" sinTildar />);
+  it('solo avisa que está vendido y que se pasa a Martínez, sin botones', () => {
     const h = html(conVenta(1));
-    expect(h).toMatch(/Vendido en iD: separá 1 u\. antes de cargar/);
-    expect(h).not.toMatch(/cargarlo igual/);
-    expect(h).toMatch(/Cargar y pasar la venta a Martínez/);
-    expect(/<button[^>]*>Cargar y pasar la venta a Martínez/.exec(h)![0]).not.toMatch(/disabled/);
+    expect(h).toMatch(/Vendido en iD<\/strong>: XXL ×1 \(#210855\)\. <strong>Se pasa a Martínez\.<\/strong>/);
+    expect(h).not.toMatch(/Separar: sale desde iD|Cargar y pasar la venta|cargarlo igual/);
   });
-  it('si la preparación está en curso en iD, el botón de pasar la venta queda deshabilitado', () => {
-    expect(html(conVenta(0))).toMatch(/disabled=""[^>]*>Cargar y pasar la venta a Martínez/);
+  it('si la preparación está en curso en iD, avisa que sale desde iD', () => {
+    expect(html(conVenta(0))).toMatch(/no se puede pasar a Martínez, sale desde iD/);
   });
 });
 
@@ -93,18 +91,34 @@ describe('vista previa de la carga: talle de Shopify en iD (gax, 19-nov-2026)', 
   const html = (onTalleId?: () => void) => renderToStaticMarkup(
     <PanelCarga plan={conTalles} ocupado={false} onConfirmar={() => undefined} onCancelar={() => undefined} sucursal="DEPOSITO MARTINEZ" explicacion="" sinTildar
       onCantidad={() => undefined} onTalleId={onTalleId} />);
-  it('el talle que no existe se elige de los que tiene el producto; el que coincide queda plegado', () => {
+  it('el talle que no existe se elige de los que tiene el producto (10-dic-2026: un talle por fila, siempre con el desplegable)', () => {
     const h = html(() => undefined);
     expect(h).toMatch(/aria-label="Talle de Shopify para 12"/);
     expect(h).toMatch(/¿qué talle\?<\/option><option value="1">1<\/option><option value="2">2<\/option>/);
     expect(h).toMatch(/no existe el talle 12 en Shopify/);
-    expect(h).not.toMatch(/aria-label="Talle de Shopify para L"/);
-    expect(h).toMatch(/cambiar talle/);
+    expect(h).toMatch(/<th[^>]*>Talle que llegó<\/th><th[^>]*>Cantidad<\/th><th[^>]*>Talle en Shopify<\/th>/);
+    expect(h).toMatch(/aria-label="Talle de Shopify para L"[^>]*><option value="S">S<\/option><option value="M">M<\/option><option value="L" selected="">/);
+    expect(h).not.toMatch(/cambiar talle|→ en Shopify|Llegó para cargar/);
     expect(h).toMatch(/aria-label="Talle de Shopify para M"/);
     expect(h).toMatch(/\(a mano\)/);
   });
   it('sin la función (Distrinando o Family) no aparece', () => {
     expect(html()).not.toMatch(/Talle de Shopify para/);
+  });
+  it('Target (sin talle de Shopify) sigue con las cantidades en una línea', () => {
+    expect(html()).toMatch(/Llegó para cargar/);
+    expect(html()).not.toMatch(/Talle que llegó/);
+  });
+  it('iD: cada fila muestra cómo queda el stock de Martínez y no se repite abajo', () => {
+    const uno = { ...conTalles, items: [{ ...conTalles.items[0], talles: [
+      { talle: 'M', cantidad: 3, original: 3, destino: 'M', destinoManual: false, enShopify: ['S', 'M', 'L'] },
+    ] }] } as unknown as PlanCarga;
+    const h = renderToStaticMarkup(<PanelCarga plan={uno} ocupado={false} onConfirmar={() => undefined} onCancelar={() => undefined} sucursal="DEPOSITO MARTINEZ" explicacion=""
+      onCantidad={() => undefined} onTalleId={() => undefined} />);
+    expect(h).toMatch(/<th[^>]*>Stock en Martínez<\/th>/);
+    expect(h).toMatch(/<td[^>]*>1 → 4<\/td>/);
+    expect(h).toMatch(/Se suma en «Remera Converse»\./);
+    expect(h).not.toMatch(/Sumar en «/);
   });
 });
 
