@@ -154,7 +154,43 @@ export function avisoLiberar(codigo: string, c: CargaFamily, texto: string, rest
 }
 
 /** Lo que ya se había sumado en Shopify cuando se liberó a mano la marca de un artículo («{entrega}|{código}»). */
-export interface YaSumado { fecha?: string; estado?: CargaFamily['estado']; talles: { talle: string; cantidad: number }[] }
+export interface YaSumado { fecha?: string; estado?: CargaFamily['estado']; talles: { talle: string; cantidad: number }[]; pasadas?: VentaPasada[] }
+
+/** Una orden de iD que pasó a Martínez con artículos de una entrega. */
+export interface OrdenPasada { orden: string; articulos: { codigo: string; titulo?: string; talle: string; cantidad: number }[]; unidades: number }
+
+/**
+ * Listado de las ventas de iD que pasaron a Martínez con una entrega (10-dic-2026, gax: «que cada pedido termine y deje
+ * el listado de las ventas y que no se borre»). Sale de lo guardado en la base (marcas de carga y lo guardado al
+ * liberar una marca), no de la pantalla: sigue ahí después de recargar. Agrupado por orden, la más vieja primero.
+ */
+export function ventasPasadasEntrega(entregaId: string, cargas: Record<string, CargaFamily>, ya?: Record<string, YaSumado>): OrdenPasada[] {
+  const porOrden = new Map<string, OrdenPasada>();
+  const sumar = (codigo: string, titulo: string | undefined, vs: VentaPasada[] | undefined) => {
+    for (const v of vs ?? []) {
+      if (!v || !(v.cantidad > 0) || !v.orden) continue;
+      const o = porOrden.get(v.orden) ?? { orden: v.orden, articulos: [], unidades: 0 };
+      const a = o.articulos.find((x) => x.codigo === codigo && x.talle === v.talle);
+      if (a) a.cantidad += v.cantidad;
+      else o.articulos.push({ codigo, ...(titulo ? { titulo } : {}), talle: v.talle, cantidad: v.cantidad });
+      o.unidades += v.cantidad;
+      porOrden.set(v.orden, o);
+    }
+  };
+  const pre = `${entregaId}|`;
+  for (const [k, c] of Object.entries(cargas)) if (k.startsWith(pre)) sumar(k.slice(pre.length), c.detalle?.titulo, c.detalle?.pasadas);
+  // Lo de una marca liberada que todavía no se volvió a cargar.
+  for (const [k, y] of Object.entries(ya ?? {})) if (k.startsWith(pre) && !cargas[k]) sumar(k.slice(pre.length), undefined, y.pasadas);
+  const num = (o: string) => Number(String(o).replace(/\D/g, '')) || 0;
+  return [...porOrden.values()].sort((a, b) => num(a.orden) - num(b.orden) || a.orden.localeCompare(b.orden));
+}
+
+/** El listado como texto, para copiarlo. */
+export function textoVentasPasadas(ordenes: OrdenPasada[], sucursal: string): string {
+  const u = ordenes.reduce((s, o) => s + o.unidades, 0);
+  return [`Ventas de iD pasadas a ${sucursal}: ${ordenes.length} ${ordenes.length === 1 ? 'orden' : 'órdenes'}, ${u} u.`,
+    ...ordenes.map((o) => `${o.orden}: ${o.articulos.map((a) => `${a.codigo}${a.titulo ? ` ${a.titulo}` : ''} talle ${a.talle} ×${a.cantidad}`).join(' · ')}`)].join('\n');
+}
 
 /** Un talle que ya se cargó antes de liberar la marca: queda bloqueado (5-dic-2026, gax). */
 export interface TalleBloqueado { cargado: number; queda: number; cuando: string; dudosa: boolean }

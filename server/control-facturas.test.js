@@ -183,6 +183,31 @@ describe('Family: entregas sin factura (11-nov-2026)', () => {
   });
 });
 
+describe('Ventas de iD pasadas a Martínez: el listado no se borra (10-dic-2026, gax)', () => {
+  it('se suman en la marca y sobreviven a liberarla y volver a cargar', async () => {
+    const { fn } = memoria();
+    const c = { proveedor: 'id', entregaId: 'F-0011-00140377', codigo: '156994C' };
+    const pasada = (talle, orden) => ({ talle, cantidad: 1, orden });
+    await aplicar(fn, { ...c, accion: 'reservarCarga', firma: 'a', factura: '0011-00140377', detalle: { accion: 'reposicion', titulo: 'Zapatillas Converse' } });
+    await aplicar(fn, { ...c, accion: 'terminarCarga', estado: 'parcial', detalle: { unidades: 3, talles: [{ talle: '37', cantidad: 3 }] } });
+    await aplicar(fn, { ...c, accion: 'terminarCarga', estado: 'cargada', detalle: { pasadas: [pasada('37', '#212635')] } });
+    await aplicar(fn, { ...c, accion: 'terminarCarga', estado: 'cargada', detalle: { pasadas: [pasada('38', '#212514')] } });
+    const campo = `${c.entregaId}|${c.codigo}`;
+    expect((await leerTodo(fn, 'id')).cargas[campo].detalle.pasadas).toEqual([pasada('37', '#212635'), pasada('38', '#212514')]);
+    // Liberar a mano: lo pasado queda guardado aparte…
+    await aplicar(fn, { ...c, accion: 'liberarCarga', manual: true });
+    const d = await leerTodo(fn, 'id');
+    expect(d.cargas[campo]).toBeUndefined();
+    expect(d.yaSumado[campo].pasadas).toEqual([pasada('37', '#212635'), pasada('38', '#212514')]);
+    // …y vuelve a la marca nueva, sumado a lo que pasa la carga nueva.
+    await aplicar(fn, { ...c, accion: 'reservarCarga', firma: 'a', factura: '0011-00140377' });
+    await aplicar(fn, { ...c, accion: 'terminarCarga', estado: 'cargada', detalle: { pasadas: [pasada('39', '#212625')] } });
+    const d2 = await leerTodo(fn, 'id');
+    expect(d2.cargas[campo].detalle.pasadas).toEqual([pasada('37', '#212635'), pasada('38', '#212514'), pasada('39', '#212625')]);
+    expect(d2.yaSumado[campo]).toBeUndefined();
+  });
+});
+
 describe('Entregas cerradas (14-nov-2026)', () => {
   it('«no llegó» queda guardado por entrega y código, y se puede deshacer', async () => {
     const { fn } = memoria();
