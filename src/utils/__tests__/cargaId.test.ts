@@ -426,14 +426,19 @@ describe('iD: lo que llegó y ya está vendido en iD se separa (gax, 12-nov-2026
   it('descuenta de la carga lo vendido y lo muestra; «cargarlo igual» suma todo', () => {
     const r = resultado([fila([{ talle: 'S', cantidad: 2 }, { talle: 'XL', cantidad: 2 }])]);
     const e = conPendientes({ [VS]: [orden('#210776', 1, '2026-10-29')], [VXL]: [orden('#205595', 1, '2026-07-16', { cuenta: false, motivo: 'etiqueta solucionar' })] });
-    const op = planCargaId(r, e, {}).items[0].opciones[0];
+    const separar = new Map([['CTO0325003', 'separar' as const]]);
+    const op = planCargaId(r, e, {}, separar).items[0].opciones[0];
     if (op.accion?.tipo !== 'reposicion') throw new Error('esperaba reposición');
     expect(op.accion.lineas.map((l) => [l.talle, l.suma])).toEqual([['S', 1], ['XL', 2]]);
     expect(op.separar).toEqual([{ talle: 'S', cantidad: 1, ordenes: [{ nombre: '#210776', cantidad: 1 }] }]);
     expect(op.separarAplicado).toBe(true);
     expect(op.avisos.join(' ')).toMatch(/no descuento: XL #205595 \(etiqueta solucionar\)/);
-    const plan = planCargaId(r, e, {});
+    const plan = planCargaId(r, e, {}, separar);
     expect(resumenCarga(plan, {}).lineas[0]).toMatch(/sumar 3 u\..*separar para órdenes de iD S ×1 \(#210776\)/);
+    // Por defecto (10-dic-2026) es «pasar»: sin preparación abierta para mover, se separa igual.
+    const def = planCargaId(r, e, {}).items[0].opciones[0];
+    expect(def.modoVenta).toBe('pasar');
+    expect(def.accion?.tipo === 'reposicion' && def.accion.lineas.map((l) => [l.talle, l.suma])).toEqual([['S', 1], ['XL', 2]]);
 
     const igual = planCargaId(r, e, {}, new Map([['CTO0325003', 'igual' as const]])).items[0].opciones[0];
     if (igual.accion?.tipo !== 'reposicion') throw new Error('esperaba reposición');
@@ -538,9 +543,11 @@ describe('iD: cargar y pasar la venta de iD a Martínez (gax, 12-nov-2026)', () 
   it('suma todo a Martínez y anota qué venta pasa; la que está en preparación en iD se separa igual', () => {
     const r = resultado([fila([{ talle: 'S', cantidad: 2 }, { talle: 'M', cantidad: 1 }])]);
     const e: EstadoCargaId = { ...estado(), pendientesId: { [VS]: [orden('#210855', 1, { fo: fo('F1') })], [VM]: [orden('#210900', 1, { fo: fo('F2', false) })] } };
-    const separado = planCargaId(r, e, {}).items[0].opciones[0];
+    const separado = planCargaId(r, e, {}, new Map([['CTO0325003', 'separar' as const]])).items[0].opciones[0];
     expect(separado.movibles).toBe(1);
     expect(separado.modoVenta).toBe('separar');
+    // Desde el 10-dic-2026 pasar la venta es lo que se hace siempre (sin botones).
+    expect(planCargaId(r, e, {}).items[0].opciones[0].modoVenta).toBe('pasar');
     const op = planCargaId(r, e, {}, pasar).items[0].opciones[0];
     if (op.accion?.tipo !== 'reposicion') throw new Error('esperaba reposición');
     expect(op.accion.lineas.map((l) => [l.talle, l.suma])).toEqual([['S', 2]]);
@@ -548,7 +555,6 @@ describe('iD: cargar y pasar la venta de iD a Martínez (gax, 12-nov-2026)', () 
     expect(op.accion.separar).toEqual([{ talle: 'M', cantidad: 1, ordenes: [{ nombre: '#210900', cantidad: 1, fo: fo('F2', false) }] }]);
     expect(op.modoVenta).toBe('pasar');
     expect(op.avisos.join(' ')).toMatch(/No puedo pasar a Martínez la venta de M #210900/);
-    expect(op.avisos.join(' ')).toMatch(/la venta de S #210855 pasa de iD a Martínez/);
     const linea = resumenCarga(planCargaId(r, e, {}, pasar), { CTO0325003: { clave: op.clave, precio: 59900 } }).lineas[0];
     expect(linea).toMatch(/sumar 2 u\..*separar para órdenes de iD M ×1 \(#210900\).*después pasar la venta de iD a .*S ×1 \(#210855\)/);
   });
@@ -582,7 +588,6 @@ describe('iD: cargar y pasar la venta de iD a Martínez (gax, 12-nov-2026)', () 
     const e: EstadoCargaId = { ...estado(), idLocationId: ID, pendientesId: { [VS]: [orden('#210837', 1, { fo: fo('F1') })] } };
     const plan = planCargaId(r, e, {}, pasar);
     expect(plan.idLocationId).toBe(ID);
-    expect(plan.items[0].opciones[0].avisos.join(' ')).toMatch(/El stock de iD queda como estaba/);
     const correr = async (antes: number, despues: number) => {
       let lecturas = 0;
       const gql = shopify({
@@ -651,7 +656,7 @@ describe('iD: qué órdenes ya pueden salir con lo que llegó (gax, 12-nov-2026)
         ],
       },
     };
-    const separado = planCargaId(r, e, {});
+    const separado = planCargaId(r, e, {}, new Map([['CTO0325003', 'separar' as const]]));
     expect(ordenesQueSalen(separado, {})).toEqual([
       { orden: '#210952', puede: true, pasa: false, llega: ['Remera Mujer Converse Retro S (CTO0325003 S)'], faltan: [] },
       { orden: '#210837', puede: false, pasa: false, llega: ['Remera Converse Patch M (CTO0325003 M)'], faltan: ['Remera Le Coq Monochrome Negro S', 'Remera Converse Nova S ×2'] },

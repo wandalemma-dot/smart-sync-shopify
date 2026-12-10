@@ -34,22 +34,20 @@ describe('vista previa de la carga: casillas', () => {
   });
 });
 
-describe('vista previa de la carga: vendido en iD', () => {
+describe('vista previa de la carga: vendido en iD (10-dic-2026, sin botones)', () => {
   const conVenta = (movibles: number) => ({
-    ...plan, items: [{ ...plan.items[0], opciones: [{ ...plan.items[0].opciones[0], modoVenta: 'separar', separarAplicado: true, movibles,
+    ...plan, items: [{ ...plan.items[0], opciones: [{ ...plan.items[0].opciones[0], modoVenta: 'pasar', separarAplicado: false, movibles,
       separar: [{ talle: 'XXL', cantidad: 1, ordenes: [{ nombre: '#210855', cantidad: 1 }] }] }] }],
   }) as unknown as PlanCarga;
   const html = (p: PlanCarga) => renderToStaticMarkup(
-    <PanelCarga plan={p} ocupado={false} onConfirmar={() => undefined} onCancelar={() => undefined} sucursal="DEPOSITO MARTINEZ" explicacion="" sinTildar onModoVenta={() => undefined} />);
-  it('ofrece solo separar o pasar la venta a Martínez (aun sin tildar), sin «cargarlo igual»', () => {
+    <PanelCarga plan={p} ocupado={false} onConfirmar={() => undefined} onCancelar={() => undefined} sucursal="DEPOSITO MARTINEZ" explicacion="" sinTildar />);
+  it('solo avisa que está vendido y que se pasa a Martínez, sin botones', () => {
     const h = html(conVenta(1));
-    expect(h).toMatch(/Vendido en iD: separá 1 u\. antes de cargar/);
-    expect(h).not.toMatch(/cargarlo igual/);
-    expect(h).toMatch(/Cargar y pasar la venta a Martínez/);
-    expect(/<button[^>]*>Cargar y pasar la venta a Martínez/.exec(h)![0]).not.toMatch(/disabled/);
+    expect(h).toMatch(/Vendido en iD<\/strong>: XXL ×1 \(#210855\)\. <strong>Se pasa a Martínez\.<\/strong>/);
+    expect(h).not.toMatch(/Separar: sale desde iD|Cargar y pasar la venta|cargarlo igual/);
   });
-  it('si la preparación está en curso en iD, el botón de pasar la venta queda deshabilitado', () => {
-    expect(html(conVenta(0))).toMatch(/disabled=""[^>]*>Cargar y pasar la venta a Martínez/);
+  it('si la preparación está en curso en iD, avisa que sale desde iD', () => {
+    expect(html(conVenta(0))).toMatch(/no se puede pasar a Martínez, sale desde iD/);
   });
 });
 

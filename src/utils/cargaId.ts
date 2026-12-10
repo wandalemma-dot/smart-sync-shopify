@@ -542,7 +542,8 @@ function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefi
       : '. Corregilo en Shopify (o el remito) y armá la carga de nuevo.'}` };
   }
   if (manuales.length) avisos.push(`Talle elegido a mano: ${manuales.join(' · ')} (el remito dice otro talle).`);
-  // Vendido en iD: se separa para esas órdenes y no se suma (salvo «cargarlo igual»).
+  // Vendido en iD: se suma y la venta pasa a Martínez (10-dic-2026, gax: «hacelo automáticamente»); las que están
+  // en preparación en iD no se pueden mover y se separan.
   const separar: SepararId[] = [];
   const otras: string[] = [];
   const lineas: LineaReposicion[] = [];
@@ -582,7 +583,6 @@ function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefi
     : separar;
   const sepAccion = separadas.length ? { separar: separadas, separarAplicado: modo !== 'igual' } : {};
   if (enCurso.length) avisos.push(`No puedo pasar a Martínez la venta de ${enCurso.join(', ')}: en Shopify figura en preparación en iD. Esas unidades se separan; pasala a mano si hace falta.`);
-  if (mover.length) avisos.push(`Después de sumar el stock, la venta de ${mover.map((m) => `${m.talle} ${m.orden}`).join(', ')} pasa de iD a Martínez (en Shopify la orden queda en dos envíos si tiene otros artículos en iD). El stock de iD queda como estaba: la unidad que Shopify libera ahí no se suma, porque iD lo lleva la sincronización.`);
   if (otras.length) avisos.push(`También hay ventas pendientes en iD que no descuento: ${otras.join(', ')}. Revisalas a mano.`);
   // Todo vendido en iD: no se suma stock, pero el precio y el costo de la factura se actualizan igual
   // (12-nov-2026, gax: «no saques lo del precio, es importante actualizarlo igual»).
@@ -709,7 +709,7 @@ export function planCargaId(r: ResultadoFactura, estado: EstadoCargaId, cargas: 
     const elegidos = sinTalleRemito ? Object.fromEntries(enShop.map((t) => [t, t])) : destinos.get(c.codigo) ?? {};
     const dest = ids.length === 1 && !sinTalleRemito ? destinosId(c, descripcion, estado.productos[ids[0]], tabla?.elegida ?? '', elegidos) : null;
     if (dest && base.talles) base.talles = base.talles.map((t) => (dest[t.talle] ? { ...t, destino: dest[t.talle].destino, destinoManual: dest[t.talle].manual, enShopify: dest[t.talle].enShopify, ...(dest[t.talle].problema ? { problema: dest[t.talle].problema } : {}) } : t));
-    const opciones = ids.map((id) => opcion(c, descripcion, estado.productos[id], ren, estado.pendientesId, modos.get(c.codigo) ?? 'separar', n, tabla?.elegida ?? '', ids.length === 1 ? elegidos : {}));
+    const opciones = ids.map((id) => opcion(c, descripcion, estado.productos[id], ren, estado.pendientesId, modos.get(c.codigo) ?? 'pasar', n, tabla?.elegida ?? '', ids.length === 1 ? elegidos : {}));
     if (c.retirado && !cambiadas.length) {
       for (const o of opciones) o.avisos.push(n > 1
         ? `Salieron ${c.retirado} para órdenes (marca a mano en el remito): las cuento como unidades sueltas del pack y no se suman. Si salió el pack entero, corregí la cantidad.`

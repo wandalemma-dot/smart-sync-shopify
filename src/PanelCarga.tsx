@@ -8,7 +8,7 @@
 // ============================================================================
 import { useState, type CSSProperties } from 'react';
 import { fmt } from './utils/controlFacturas';
-import { bajaConMargen, fotosFaltantes, leerPrecio, precioAEscribir, sugeridoBaja, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type ModoVenta, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type TalleBloqueado, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
+import { bajaConMargen, fotosFaltantes, leerPrecio, precioAEscribir, sugeridoBaja, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type TalleBloqueado, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
 import { margenPct } from './utils/margen';
 import { ordenesQueSalen, textoNoEntraron, type OrdenQueSale } from './utils/cargaId';
 import { Copiar } from './EntregasPartes';
@@ -22,11 +22,10 @@ const COLOR_ITEM = { listo: 'inherit', elegir: '#fbbf24', bloqueado: '#f87171', 
 const VERDE = '#34d399', AMARILLO = '#fbbf24', ROJO = '#f87171', VIOLETA = '#a78bfa', NARANJA = '#fb923c';
 type Eleccion = EleccionesCarga[string];
 
-export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, explicacion, onModoVenta, onCantidad, onTabla, onDestino, onTalleId, sinTildar, onSku, onQuitarTalle, onQuitar, onMailSolo, onPack, onColores }: {
+export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, explicacion, onCantidad, onTabla, onDestino, onTalleId, sinTildar, onSku, onQuitarTalle, onQuitar, onMailSolo, onPack, onColores }: {
   plan: PlanCarga; ocupado: boolean; onConfirmar: (e: EleccionesCarga) => void; onCancelar: () => void;
   sucursal: string; explicacion: string;
   /** iD: lo vendido en iD se separa; «cargarlo igual» lo suma (si ya se separó antes); «pasar» lo suma y mueve la venta a Martínez. */
-  onModoVenta?: (codigo: string, modo: ModoVenta) => void;
   /** iD (12-nov-2026, gax: «yo los voy seleccionando, así los voy controlando»): empiezan destildados. */
   sinTildar?: boolean;
   /** iD (12-nov-2026, gax): la cantidad de cada talle viene sola y se puede escribir a mano. */
@@ -82,7 +81,7 @@ export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, e
       {plan.items.map((it) => quitados.has(it.codigo)
         ? <Quitado key={it.codigo} it={it} ocupado={ocupado} onVolver={onQuitar && (() => onQuitar(it.codigo, false))} />
         : <FilaCarga key={it.codigo} it={it} eleccion={efectivas[it.codigo]} onElegir={(c) => elegir(it.codigo, c)} sinTildar={sinTildar}
-          onModoVenta={onModoVenta && ((m) => onModoVenta(it.codigo, m))} onCantidad={onCantidad && ((t, n) => onCantidad(it.codigo, t, n))}
+          onCantidad={onCantidad && ((t, n) => onCantidad(it.codigo, t, n))}
           onTabla={onTabla && ((t) => onTabla(it.codigo, t))} onDestino={onDestino && ((t, d) => onDestino(it.codigo, t, d))}
           onTalleId={onTalleId && ((t, d) => onTalleId(it.codigo, t, d))}
           onSku={onSku && ((t, k) => onSku(it.codigo, t, k))} onQuitarTalle={onQuitarTalle && ((t) => onQuitarTalle(it.codigo, t))}
@@ -173,8 +172,8 @@ export function NoEntraron({ items, factura }: { items: NoEntroCarga[]; factura:
 /** Con una sola cosa para hacer, una casilla deja dejarlo para otro día (lo que no llegó todavía). */
 const esCasilla = (it: ItemCarga) => it.estado === 'listo' && it.opciones.length === 1;
 
-function FilaCarga({ it, eleccion, onElegir, onModoVenta, onCantidad, onTabla, onDestino, onTalleId, onSku, onQuitarTalle, onQuitar, ocupado, sinTildar, onPack, onColores }: {
-  it: ItemCarga; eleccion?: Eleccion; onElegir: (c: Partial<Eleccion>) => void; onModoVenta?: (m: ModoVenta) => void;
+function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onTalleId, onSku, onQuitarTalle, onQuitar, ocupado, sinTildar, onPack, onColores }: {
+  it: ItemCarga; eleccion?: Eleccion; onElegir: (c: Partial<Eleccion>) => void;
   onCantidad?: (talle: string, n: number) => void; onTabla?: (tabla: string) => void; onDestino?: (talle: string, destino: string) => void;
   onTalleId?: (talle: string, destino: string) => void;
   onSku?: (talle: string, sku: string) => void; onQuitarTalle?: (talle: string) => void; onQuitar?: () => void;
@@ -223,7 +222,7 @@ function FilaCarga({ it, eleccion, onElegir, onModoVenta, onCantidad, onTabla, o
         </div>
       </> : null}
       {it.tabla && <TablaTalle t={it.tabla} onTabla={onTabla} ocupado={ocupado} />}
-      {sep?.separar?.length ? <Separar op={sep} onModoVenta={onModoVenta} ocupado={ocupado} /> : null}
+      {sep?.separar?.length ? <Separar op={sep} /> : null}
       {it.motivo && <div style={{ color: COLOR_ITEM[it.estado], marginTop: 2 }}>{it.estado === 'bloqueado' ? '⛔ ' : ''}{it.motivo}</div>}
       {it.opciones.filter((o) => o.bloqueo && it.opciones.length > 1).map((o) => <div key={o.clave} style={{ opacity: 0.75 }}>· {o.etiqueta}: {o.bloqueo}</div>)}
       {onColores && it.coloresPosibles && it.estado !== 'cargado' ? <Colores it={it} op={it.opciones.find((o) => o.partes)} titulo={eleccion?.titulo} disabled={ocupado} onColores={onColores} onTitulo={(titulo) => onElegir({ titulo })}
@@ -697,38 +696,17 @@ function CantidadTalle({ talle, cantidad, original, disabled, onCambio, sinTalle
 }
 
 /**
- * Cartel «vendido en iD» (12-nov-2026, gax): por defecto se separa y no se suma a Martínez. «Cargar y pasar la
- * venta a Martínez» suma todo y, después, la orden pasa a prepararse desde Martínez. El botón «Ya lo separé antes:
- * cargarlo igual» se sacó el 20-nov-2026 (gax): se confundía con «cargar» y dejaba la orden esperando en iD con el
- * par sumado en Martínez. Lo ya separado se marca «-1» en el remito.
+ * Cartel «vendido en iD». Desde el 10-dic-2026 (gax: «sacá estos botones y hacelo automáticamente») ya no hay
+ * botones: lo que llegó y ya está vendido en iD se suma a Martínez y la venta pasa sola a Martínez al cargar.
+ * Las preparaciones que Shopify tiene «en preparación» en iD no se pueden mover: esas unidades se separan.
+ * Lo ya retirado antes se marca «-1» en el remito.
  */
-function Separar({ op, onModoVenta, ocupado }: { op: OpcionCarga; onModoVenta?: (m: ModoVenta) => void; ocupado: boolean }) {
+function Separar({ op }: { op: OpcionCarga }) {
   const xs = op.separar ?? [];
-  const u = xs.reduce((s, x) => s + x.cantidad, 0);
-  const modo = op.modoVenta ?? (op.separarAplicado ? 'separar' : 'igual');
-  // 20-nov-2026 (gax): los dos botones siempre a la vista; separar en amarillo y pasar a Martínez en verde.
-  // El elegido va relleno (con ✓); el otro, solo con el borde de su color.
-  const boton = (m: ModoVenta, texto: string, titulo: string, color: string, habilitado = true) => {
-    const elegido = modo === m;
-    return (
-      <button key={m} aria-pressed={elegido} disabled={ocupado || !habilitado} title={titulo} onClick={() => onModoVenta?.(m)}
-        style={{ ...botonChico, padding: '3px 10px', opacity: habilitado ? 1 : 0.5, border: `1px solid ${color}`,
-          background: elegido ? color : 'transparent', color: elegido ? '#111827' : color, fontWeight: elegido ? 700 : 500 }}>
-        {elegido ? '✓ ' : ''}{texto}
-      </button>
-    );
-  };
-  const sinMover = !op.movibles;
+  const pasa = op.modoVenta === 'pasar' && !!op.movibles;
   return (
     <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 6, borderLeft: `4px solid ${VIOLETA}`, background: 'rgba(167,139,250,0.12)' }}>
-      {modo === 'separar' && <><strong>🏷️ Vendido en iD: separá {u} u. antes de cargar</strong> — {textoSeparar(xs)}. No se suman a Martínez.</>}
-      {modo === 'igual' && <><strong>🏷️ Vendido en iD ({u} u.)</strong> — {textoSeparar(xs)}. Elegiste cargarlo igual: se suma todo a Martínez.</>}
-      {modo === 'pasar' && <><strong>🔀 Vendido en iD ({u} u.)</strong> — {textoSeparar(xs)}. Elegiste cargarlo y pasar la venta a Martínez: se suma a Martínez y, después de cargar, esa orden se prepara desde Martínez.</>}
-      {onModoVenta && <div style={{ marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        {boton('separar', 'Separar: sale desde iD (no se suma)', 'No se suma a Martínez: se separa para esas órdenes y salen desde iD', AMARILLO)}
-        {boton('pasar', 'Cargar y pasar la venta a Martínez',
-          sinMover ? 'En Shopify esa preparación figura en curso en iD: no se puede mover desde la app' : 'Se suma a Martínez y la venta pasa a prepararse desde Martínez', VERDE, !sinMover)}
-      </div>}
+      <strong>🔀 Vendido en iD</strong>: {textoSeparar(xs)}. {pasa ? <strong>Se pasa a Martínez.</strong> : 'Figura «en preparación» en iD: no se puede pasar a Martínez, sale desde iD.'}
     </div>
   );
 }
