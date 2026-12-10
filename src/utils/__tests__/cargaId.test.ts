@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { accionesElegidas, bajaConMargen, ejecutarCargaFamily, leerPrecio, sugeridoBaja, llegaAl50, precioAEscribir, resumenCarga, type CargaFamily, type DepsCarga, type ItemCarga } from '../cargaFamily';
 import {
-  ajusteDe, costoPromedio, entregaArchivada, estadoCargaFactura, firmaCargaId, formasCodigo, leerEstadoCargaId, leerPendientesId, leerVentasId, noEntraronId, ordenesQueSalen, textoNoEntraron, packDeCarga, planCargaId, precioYCostoAntes, separarDe, sinCantidadPegadaLeCoq, talleEnShopify, tablaCargaId,
+  ajusteDe, costoPromedio, entregaArchivada, estadoCargaFactura, firmaCargaId, formasCodigo, leerEstadoCargaId, leerPendientesId, leerVentasId, noEntraronId, ordenesQueSalen, refRemito, textoNoEntraron, packDeCarga, planCargaId, precioYCostoAntes, separarDe, sinCantidadPegadaLeCoq, talleEnShopify, tablaCargaId,
   type EstadoCargaId, type OrdenPendienteId, type ProductoId, type VarianteId,
 } from '../cargaId';
 import { diferenciasDeTalles, netosDeCarga, textoAvisoTalles } from '../avisoTalles';
@@ -653,21 +653,32 @@ describe('iD: qué órdenes ya pueden salir con lo que llegó (gax, 12-nov-2026)
     };
     const separado = planCargaId(r, e, {});
     expect(ordenesQueSalen(separado, {})).toEqual([
-      { orden: '#210952', puede: true, pasa: false, llega: ['Remera Mujer Converse Retro S'], faltan: [] },
-      { orden: '#210837', puede: false, pasa: false, llega: ['Remera Converse Patch M'], faltan: ['Remera Le Coq Monochrome Negro S', 'Remera Converse Nova S ×2'] },
+      { orden: '#210952', puede: true, pasa: false, llega: ['Remera Mujer Converse Retro S (CTO0325003 S)'], faltan: [] },
+      { orden: '#210837', puede: false, pasa: false, llega: ['Remera Converse Patch M (CTO0325003 M)'], faltan: ['Remera Le Coq Monochrome Negro S', 'Remera Converse Nova S ×2'] },
     ]);
     // Pasando la venta a Martínez se avisa; destildado no cuenta (queda para otro día).
     const pasa = planCargaId(r, e, {}, new Map([['CTO0325003', 'pasar' as const]]));
-    expect(ordenesQueSalen(pasa, {})[0]).toMatchObject({ orden: '#210952', puede: true, pasa: true, llega: ['Remera Mujer Converse Retro S (pasa a Martínez)'] });
+    expect(ordenesQueSalen(pasa, {})[0]).toMatchObject({ orden: '#210952', puede: true, pasa: true, llega: ['Remera Mujer Converse Retro S (CTO0325003 S) (pasa a Martínez)'] });
     expect(ordenesQueSalen(pasa, { CTO0325003: { clave: 'no' } })).toEqual([]);
+    // En la vista previa de iD la lista sale completa aunque no esté tildado (10-dic-2026); lo que no llegó, no.
+    expect(ordenesQueSalen(pasa, { CTO0325003: { clave: 'no' } }, true).map((o) => o.orden)).toEqual(['#210952', '#210837']);
+    expect(ordenesQueSalen({ ...pasa, quitados: ['CTO0325003'] }, { CTO0325003: { clave: 'no' } }, true)).toEqual([]);
     // «Cargarlo igual»: ya se separó antes, no se dice nada de esas órdenes.
     expect(ordenesQueSalen(planCargaId(r, e, {}, new Map([['CTO0325003', 'igual' as const]])), {})).toEqual([]);
+  });
+
+  it('código y talle del remito para encontrar la caja: Converse con US, Le Coq y letras tal cual (10-dic-2026)', () => {
+    expect(refRemito('A16405C', ['3.5'], 'converse')).toBe('A16405C US 3.5');
+    expect(refRemito('A16405C', ['3,5', '4.5'], 'converse')).toBe('A16405C US 3.5 / US 4.5');
+    expect(refRemito('CTO0325003', ['XL'], 'converse')).toBe('CTO0325003 XL');
+    expect(refRemito('LFN9924059', ['040'], 'lecoq')).toBe('LFN9924059 040');
+    expect(refRemito('MA5672FF7', ['TU'], 'converse')).toBe('MA5672FF7');
   });
 
   it('lo marcado «-1» en el remito también cuenta para la orden', () => {
     const r = resultado([fila([{ talle: 'S', cantidad: 1, retirado: 1 }])]);
     const e: EstadoCargaId = { ...estado(), pendientesId: { [VS]: [ord('#1', 'L1')] }, ordenesId: { '#1': [{ lineaId: 'L1', titulo: 'Remera', talle: 'S', cantidad: 1 }] } };
-    expect(ordenesQueSalen(planCargaId(r, e, {}), {})).toEqual([{ orden: '#1', puede: true, pasa: false, llega: ['Remera S (ya salió con la marca «-1»)'], faltan: [] }]);
+    expect(ordenesQueSalen(planCargaId(r, e, {}), {})).toEqual([{ orden: '#1', puede: true, pasa: false, llega: ['Remera S (CTO0325003 S) (ya salió con la marca «-1»)'], faltan: [] }]);
   });
 
   it('lee todo lo que esas órdenes esperan de iD, no solo lo que llega', async () => {

@@ -497,6 +497,16 @@ export function costoPromedio(stock: number, costo: number, suma: number, costoN
   return Math.round((stock * Math.round(costo * 100) + suma * Math.round(costoNuevo * 100)) / (stock + suma)) / 100;
 }
 
+/**
+ * Código y talle tal como vienen en el remito, para encontrar la caja al separar (10-dic-2026, gax: «en los remitos
+ * siempre llega el código y el talle US… agregar entre paréntesis el modelo y el talle US, así sea más fácil
+ * piquearlo»). Converse con talle numérico: «US 8.5»; Le Coq y letras, el talle del remito tal cual.
+ */
+export function refRemito(codigo: string, talles: string[], marca: Marca | null): string {
+  const t = talles.filter((x) => x && !esSinTalle(x)).map((x) => (marca === 'converse' && /^\d+([.,]\d+)?$/.test(x.trim()) ? `US ${x.trim().replace(',', '.')}` : x.trim()));
+  return [codigo, t.join(' / ')].filter(Boolean).join(' ');
+}
+
 function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefined, ren: RenglonFactura | undefined,
   pendientes: Record<string, OrdenPendienteId[]> | undefined, modo: ModoVenta, pack = 1, tabla = '', elegidos: Readonly<Record<string, string>> = {}): OpcionCarga {
   if (!p) return { clave: 'falta', etiqueta: 'Producto que no pude leer', accion: null, bloqueo: 'No pude leer ese producto en Shopify.', avisos: [] };
@@ -504,7 +514,7 @@ function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefi
   const base = { clave: `repo:${p.id}`, etiqueta: `Sumar el stock en «${p.titulo}»`, avisos };
   const marca = marcaDe(p.vendor);
   if (!marca) return { ...base, accion: null, bloqueo: `«${p.titulo}» es de ${p.vendor || 'otra marca'}, no de Converse ni Le Coq: cargalo a mano.` };
-  const llegan: { v: VarianteId; cantidad: number; retirado: number }[] = [];
+  const llegan: { v: VarianteId; cantidad: number; retirado: number; talles: string[] }[] = [];
   const problemas: string[] = [];
   let elegir = false;
   const manuales: string[] = [];
@@ -522,8 +532,8 @@ function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefi
     if (vs.length > 1) { problemas.push(`hay dos variantes del talle ${como}`); continue; }
     if (!vs[0].seguimiento || !vs[0].inventoryItemId) { problemas.push(`el talle ${como} no lleva control de stock`); continue; }
     const ya = llegan.find((l) => l.v.id === vs[0].id);
-    if (ya) { ya.cantidad += t.cantidad; ya.retirado += t.retirado ?? 0; continue; }
-    llegan.push({ v: vs[0], cantidad: t.cantidad, retirado: t.retirado ?? 0 });
+    if (ya) { ya.cantidad += t.cantidad; ya.retirado += t.retirado ?? 0; if (!ya.talles.includes(t.talle)) ya.talles.push(t.talle); continue; }
+    llegan.push({ v: vs[0], cantidad: t.cantidad, retirado: t.retirado ?? 0, talles: [t.talle] });
   }
   if (problemas.length) {
     const hay = tallesShopify(p);
@@ -556,8 +566,9 @@ function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefi
     }
     if (modo === 'pasar') for (const o of s.ordenes) if (!o.fo?.abierta) enCurso.push(`${l.v.talle} ${o.nombre}`);
     // Qué orden se lleva cada unidad que llegó (para decir cuáles ya pueden salir). «Cargarlo igual»: ya se separó antes.
-    for (const o of s.retirados) if (o.fo) cubiertas.push({ orden: o.nombre, lineaId: o.fo.lineaId, cantidad: o.cantidad, como: 'retirado' });
-    if (modo !== 'igual') for (const o of s.ordenes) if (o.fo) cubiertas.push({ orden: o.nombre, lineaId: o.fo.lineaId, cantidad: o.cantidad, como: modo === 'pasar' && o.fo.abierta ? 'pasar' : 'separar' });
+    const remito = refRemito(fila.codigo, l.talles, marca);
+    for (const o of s.retirados) if (o.fo) cubiertas.push({ orden: o.nombre, lineaId: o.fo.lineaId, cantidad: o.cantidad, como: 'retirado', remito });
+    if (modo !== 'igual') for (const o of s.ordenes) if (o.fo) cubiertas.push({ orden: o.nombre, lineaId: o.fo.lineaId, cantidad: o.cantidad, como: modo === 'pasar' && o.fo.abierta ? 'pasar' : 'separar', remito });
     const suma = modo === 'igual' ? l.cantidad : l.cantidad - s.cantidad + pasan;
     if (suma > 0) lineas.push({ talle: l.v.talle, inventoryItemId: l.v.inventoryItemId, actual: l.v.disponible, suma });
   }
@@ -762,14 +773,18 @@ export interface OrdenQueSale {
  * ¿Qué órdenes ya pueden salir? (12-nov-2026, gax: «que diga qué ventas ya pueden salir… así separo los
  * productos y los dejo apartados»). Con lo que se separa o se pasa a Martínez en esta carga (y lo marcado «-1»),
  * una orden puede salir si ya no espera nada más de iD. Lo que la orden tenga en Martínez se da por disponible.
- * Lo destildado no cuenta (queda para otro día).
+ * Lo destildado no cuenta (queda para otro día), salvo con `sinTildar` (vista previa de iD: todo lo que llegó).
  */
-export function ordenesQueSalen(plan: PlanCarga, elecciones: EleccionesCarga): OrdenQueSale[] {
+export function ordenesQueSalen(plan: PlanCarga, elecciones: EleccionesCarga, sinTildar = false): OrdenQueSale[] {
   const todas = plan.ordenesId;
   if (!todas) return [];
+  const quitados = new Set(plan.quitados ?? []);
   const porOrden = new Map<string, CubiertaOrden[]>();
   for (const it of plan.items) {
-    const clave = elecciones[it.codigo]?.clave ?? it.opciones[0]?.clave;
+    let clave = elecciones[it.codigo]?.clave ?? it.opciones[0]?.clave;
+    // En la vista previa de iD la lista sale completa sin tildar (10-dic-2026, gax: «si o si hay que esperar y marcar
+    // todo para poder separarlo, me gustaria que aparezca automatico»). Lo sacado de la carga (no llegó) no cuenta.
+    if (sinTildar && clave === 'no' && !quitados.has(it.codigo)) clave = it.opciones[0]?.clave;
     if (clave === 'no') continue;
     const op = it.opciones.find((o) => o.clave === clave) ?? (it.estado === 'bloqueado' ? it.opciones[0] : undefined);
     for (const c of op?.cubiertas ?? []) porOrden.set(c.orden, [...(porOrden.get(c.orden) ?? []), c]);
@@ -785,7 +800,8 @@ export function ordenesQueSalen(plan: PlanCarga, elecciones: EleccionesCarga): O
       const n = Math.min(l.cantidad, mias.reduce((t, c) => t + c.cantidad, 0));
       if (n) {
         const como = mias.some((c) => c.como === 'pasar') ? ' (pasa a Martínez)' : mias.every((c) => c.como === 'retirado') ? ' (ya salió con la marca «-1»)' : '';
-        llega.push(`${fmtLinea(l, n)}${como}`);
+        const refs = [...new Set(mias.map((c) => c.remito).filter(Boolean))];
+        llega.push(`${fmtLinea(l, n)}${refs.length ? ` (${refs.join(', ')})` : ''}${como}`);
       }
       if (l.cantidad > n) faltan.push(fmtLinea(l, l.cantidad - n));
     }

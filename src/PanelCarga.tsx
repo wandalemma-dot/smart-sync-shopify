@@ -88,7 +88,7 @@ export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, e
           onSku={onSku && ((t, k) => onSku(it.codigo, t, k))} onQuitarTalle={onQuitarTalle && ((t) => onQuitarTalle(it.codigo, t))}
           onQuitar={onQuitar && it.estado !== 'cargado' ? () => onQuitar(it.codigo, true) : undefined} ocupado={ocupado}
           onPack={onPack && ((n) => onPack(it.codigo, n))} onColores={onColores && ((c) => onColores(it.codigo, c))} />)}
-      <OrdenesQueSalen ordenes={ordenesQueSalen(plan, efectivas)} />
+      <OrdenesQueSalen ordenes={ordenesQueSalen(plan, efectivas, sinTildar)} />
       {plan.noEntraron && plan.noEntraron.length > 0 && <NoEntraron items={plan.noEntraron} factura="" />}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
         <button style={{ ...botonPrincipal, opacity: res.lineas.length && !ocupado ? 1 : 0.5, cursor: res.lineas.length && !ocupado ? 'pointer' : 'not-allowed' }}
