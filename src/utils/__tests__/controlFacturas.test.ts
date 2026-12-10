@@ -498,6 +498,26 @@ describe('tres partes obligatorias y remito', () => {
     expect(r.semaforo).toBe('observaciones');
   });
 
+  it('Le Coq: talle con la cantidad pegada por la foto («39/1») no es un talle que no se pidió (9-dic-2026, factura 0016-00006545)', () => {
+    const nota: Pedido = { id: 'LC', nombre: '[Le Coq Sportif] ID Argentina, Pedido: 00002680', fecha: '2026-11-20',
+      lineas: [linea('2210739', '039', 1), linea('2210739', '044', 2), linea('LFO0125174', '042', 7)] };
+    const fac = factura('9', '2026-12-04', [ren('2210739', 3), ren('LFO0125174', 7)]);
+    const foto = { numero: '0018-00008543', fecha: '2026-12-04', origen: 'foto' as const, renglones: [
+      { codigo: '2210739', cantidad: 3, talles: [{ talle: '39/1', cantidad: 1 }, { talle: '44/2', cantidad: 2 }] },
+      { codigo: 'LFO0125174', cantidad: 7, talles: [{ talle: '42/7', cantidad: 7 }] },
+    ] };
+    const r = analizarFacturas([nota], [fac], {}, { 9: foto }).facturas[0];
+    expect(r.tallesNoPedidos).toEqual([]);
+    expect(r.motivos.join(' ')).not.toMatch(/TALLES/);
+    expect(r.checklist.find((c) => c.codigo === '2210739')?.talles?.map((t) => t.talle).sort()).toEqual(['39', '44']);
+    // Converse no cambia: «7/1» sigue siendo lo que dice el remito.
+    const conv: Pedido = { id: 'CV', nombre: '[Converse] ID Argentina, Pedido: 00002690', fecha: '2026-11-20', lineas: [linea('A10548C', '070', 1)] };
+    const fc = factura('8', '2026-12-04', [ren('A10548C', 1)]);
+    const rc = analizarFacturas([conv], [fc], {}, { 8: { numero: '1', fecha: '2026-12-04', origen: 'foto' as const,
+      renglones: [{ codigo: 'A10548C', cantidad: 1, talles: [{ talle: '7/1', cantidad: 1 }] }] } }).facturas[0];
+    expect(rc.tallesNoPedidos.map((t) => t.talle)).toEqual(['7/1']);
+  });
+
   it('mismo talle escrito distinto (Converse US×10 y Le Coq)', () => {
     expect(mismoTalle('055', '5.5')).toBe(true);
     expect(mismoTalle('100', '10.0')).toBe(true);

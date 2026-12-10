@@ -29,7 +29,7 @@
 //     distintas, o el código de Le Coq termina en P y nadie dice cuántas trae, no se adivina; se escribe a mano.
 // La ejecución, la marca «una sola vez» y la vista previa son las mismas de Family.
 // ============================================================================
-import { claveCodigo, fmt, type FilaChecklist, type RenglonFactura, type ResultadoFactura } from './controlFacturas';
+import { claveCodigo, fmt, talleSinCantidadPegada, type FilaChecklist, type RenglonFactura, type ResultadoFactura } from './controlFacturas';
 import {
   llegaAl50, textoCarga, type TablaItem, type AjustePrecio, type CubiertaOrden, type EleccionesCarga, type LineaFOId, type LineaOrdenId, type ModoVenta, type MoverVenta, type NoEntroCarga, type SepararId, type CargaFamily, type ItemCarga, type LineaReposicion, type OpcionCarga, type PackCarga, type PlanCarga, type ReposicionFamily,
 } from './cargaFamily';
@@ -615,11 +615,7 @@ export type CantidadesCarga = ReadonlyMap<string, Readonly<Record<string, number
  */
 export function sinCantidadPegadaLeCoq(fila: FilaChecklist, productos: (ProductoId | undefined)[]): FilaChecklist {
   if (!fila.talles?.length || !productos.length || !productos.every((p) => !!p && marcaDe(p.vendor) === 'lecoq')) return fila;
-  const talles = fila.talles.map((t) => {
-    const m = /^(\d{1,3}(?:[.,]\d)?|XXS|XS|S|M|L|XL|XXL|XXXL|\dXL|TU)\s*\/\s*(\d{1,4})$/i.exec(String(t.talle ?? '').trim());
-    const n = m ? Number(m[2]) : NaN;
-    return m && (n === t.cantidad || n === t.cantidad + (t.retirado ?? 0)) ? { ...t, talle: m[1].toUpperCase().replace(',', '.') } : t;
-  });
+  const talles = fila.talles.map((t) => { const s = talleSinCantidadPegada(t); return s ? { ...t, talle: s } : t; });
   return talles.some((t, i) => t !== fila.talles![i]) ? { ...fila, talles } : fila;
 }
 
