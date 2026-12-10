@@ -120,6 +120,18 @@ describe('vista previa de la carga: talle de Shopify en iD (gax, 19-nov-2026)', 
     expect(h).toMatch(/Se suma en «Remera Converse»\./);
     expect(h).not.toMatch(/Sumar en «/);
   });
+  it('iD: el talle de calzado que no existe se muestra «talle nuevo» y «se crea» (10-dic-2026, gax, A13468C)', () => {
+    const it0 = conTalles.items[0] as unknown as { opciones: { accion: Record<string, unknown> }[] };
+    const nuevo = { ...conTalles, items: [{ ...conTalles.items[0], talles: [
+      { talle: '4.5', cantidad: 1, original: 1, destino: '36', destinoManual: false, nuevo: true, enShopify: ['38', '39'] },
+    ], opciones: [{ ...it0.opciones[0], accion: { ...it0.opciones[0].accion, lineas: [], crear: [{ talle: '36', sku: 'A13468C-36', suma: 1 }] } }] }] } as unknown as PlanCarga;
+    const h = renderToStaticMarkup(<PanelCarga plan={nuevo} ocupado={false} onConfirmar={() => undefined} onCancelar={() => undefined} sucursal="DEPOSITO MARTINEZ" explicacion=""
+      onCantidad={() => undefined} onTalleId={() => undefined} />);
+    expect(h).toMatch(/<option value="36" selected="">36 \(talle nuevo\)<\/option><option value="38">38<\/option>/);
+    expect(h).toMatch(/no existe: se crea/);
+    expect(h).toMatch(/talle nuevo con 1/);
+    expect(h).not.toMatch(/¿qué talle\?/);
+  });
 });
 
 describe('vista previa de la carga: packs de iD (gax, 13-nov-2026)', () => {
