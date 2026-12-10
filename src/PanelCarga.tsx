@@ -209,17 +209,16 @@ function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onT
       {onCantidad && onDestino && it.talles?.length ? <TallesFilas it={it} a={a} ocupado={ocupado} onCantidad={onCantidad} onDestino={onDestino} onSku={onSku} onQuitarTalle={onQuitarTalle} /> : null}
       {onCantidad && !onDestino && it.talles?.length ? <>
         {onPack && (it.pack || packAbierto) ? <PackFila pack={it.pack} disabled={ocupado} onCambio={onPack} /> : null}
-        <div style={{ marginTop: 4, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-          <span style={{ opacity: 0.8 }}>Llegó para cargar{it.pack && it.pack.unidades > 1 ? ' (en unidades)' : ''}:</span>
-          {it.talles.map((t) => <span key={t.talle} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-            {t.yaCargado ? <YaCargado talle={t.talle} y={t.yaCargado} />
-              : <CantidadTalle talle={t.talle} cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} />}
-            {onTalleId && t.enShopify?.length && t.cantidad > 0 && !t.yaCargado ? <TalleShopify talle={t.talle} destino={t.destino ?? ''} manual={!!t.destinoManual} problema={t.problema}
-              opciones={t.enShopify} disabled={ocupado} onCambio={(d) => onTalleId(t.talle, d)} /> : null}
-          </span>)}
-          {onPack && !it.pack && !packAbierto && <button style={{ ...enlace, fontSize: '0.8rem', opacity: 0.85 }} disabled={ocupado}
-            title="Si la factura cobra un pack con varias unidades, escribí cuántas trae" onClick={() => setPackAbierto(true)}>¿Viene en pack?</button>}
-        </div>
+        {onTalleId ? <TallesFilasId it={it} a={a ?? sep?.accion} ocupado={ocupado} onCantidad={onCantidad} onTalleId={onTalleId} />
+          : <div style={{ marginTop: 4, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ opacity: 0.8 }}>Llegó para cargar{it.pack && it.pack.unidades > 1 ? ' (en unidades)' : ''}:</span>
+            {it.talles.map((t) => <span key={t.talle} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+              {t.yaCargado ? <YaCargado talle={t.talle} y={t.yaCargado} />
+                : <CantidadTalle talle={t.talle} cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} />}
+            </span>)}
+          </div>}
+        {onPack && !it.pack && !packAbierto && <div style={{ marginTop: 2 }}><button style={{ ...enlace, fontSize: '0.8rem', opacity: 0.85 }} disabled={ocupado}
+          title="Si la factura cobra un pack con varias unidades, escribí cuántas trae" onClick={() => setPackAbierto(true)}>¿Viene en pack?</button></div>}
       </> : null}
       {it.tabla && <TablaTalle t={it.tabla} onTabla={onTabla} ocupado={ocupado} />}
       {sep?.separar?.length ? <Separar op={sep} /> : null}
@@ -235,7 +234,7 @@ function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onT
           {a.vendor ? `Marca ${a.vendor} · ` : ''}Tipo {a.productType}{a.precioEditable ? '' : ` · precio ${fmt(a.precio)}`}{a.lista ? (a.precio > Math.round(a.lista * 2) ? ` (lista ${fmt(a.lista)} × 2 = ${fmt(Math.round(a.lista * 2))} no llega al 50%: subido)` : ` (lista ${fmt(a.lista)} × 2)`) : ''} · costo {fmt(a.costo)}{a.lista && a.bonificacion ? ` (lista − ${a.bonificacion}%)` : ''}{a.lista ? ` · margen ${pct(margenPct(a.precio, a.costo))}` : ''} · {a.variantes.map((v) => `${v.talle === 'Default Title' ? 'sin talle' : v.talle}:${v.cantidad}`).join(' ')} · SKU {a.variantes[0]?.sku}{a.variantes.length > 1 ? '…' : ''} · etiquetas {a.etiquetas.join(', ')}
         </div>
       </div>}
-      {a?.tipo === 'reposicion' && !op?.partes && <Reposicion a={a} enFilas={onDestino && onCantidad && it.talles?.length ? it.talles.map((t) => t.destino ?? '') : []} />}
+      {a?.tipo === 'reposicion' && !op?.partes && <Reposicion a={a} enFilas={onCantidad && (onDestino || onTalleId) && it.talles?.length ? it.talles.map((t) => t.destino ?? '') : []} />}
       {a?.tipo === 'reposicion' && !op?.partes && a.ajuste && <Ajuste a={a.ajuste} precio={eleccion?.precio} onPrecio={(precio) => onElegir({ precio })} />}
       {op?.avisos.map((x, i) => <div key={i} style={{ color: AMARILLO, marginTop: 6, fontSize: '0.8rem' }}>⚠️ {x}</div>)}
       </div>
@@ -465,6 +464,41 @@ function TallesFilas({ it, a, ocupado, onCantidad, onDestino, onSku, onQuitarTal
   );
 }
 
+/**
+ * iD (10-dic-2026, gax: «está un poco confuso lo de los talles… tal vez en fila quede mejor»): como Distrinando,
+ * un talle por fila con lo que llegó (editable), el talle de Shopify donde entra y cómo queda el stock de Martínez.
+ */
+function TallesFilasId({ it, a, ocupado, onCantidad, onTalleId }: {
+  it: ItemCarga; a: Repo | AltaFamily | null | undefined; ocupado: boolean;
+  onCantidad: (talle: string, n: number) => void; onTalleId?: (talle: string, destino: string) => void;
+}) {
+  const repo = a?.tipo === 'reposicion' ? a : undefined;
+  const th: CSSProperties = { textAlign: 'left', fontWeight: 600, fontSize: '0.76rem', opacity: 0.7, padding: '2px 16px 4px 0', whiteSpace: 'nowrap' };
+  const td: CSSProperties = { padding: '4px 16px 4px 0', borderTop: '1px solid rgba(255,255,255,0.08)', whiteSpace: 'nowrap', verticalAlign: 'middle' };
+  return (
+    <div style={{ marginTop: 6, overflowX: 'auto' }}>
+      <table style={{ borderCollapse: 'collapse' }}>
+        <thead><tr>
+          <th style={th}>Talle que llegó</th><th style={th}>{it.pack && it.pack.unidades > 1 ? 'Unidades' : 'Cantidad'}</th><th style={th}>Talle en Shopify</th>{repo ? <th style={th}>Stock en Martínez</th> : null}
+        </tr></thead>
+        <tbody>{(it.talles ?? []).map((t) => (
+          <tr key={t.talle}>
+            <td style={td}><strong>{t.talle}</strong></td>
+            <td style={td}>{t.yaCargado ? <YaCargado talle={t.talle} sinTalle y={t.yaCargado} />
+              : <CantidadTalle talle={t.talle} sinTalle cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} />}</td>
+            <td style={td}>{onTalleId && t.enShopify?.length && t.cantidad > 0 && !t.yaCargado
+              ? <TalleShopify enFila talle={t.talle} destino={t.destino ?? ''} manual={!!t.destinoManual} problema={t.problema}
+                opciones={t.enShopify} disabled={ocupado} onCambio={(d) => onTalleId(t.talle, d)} />
+              : t.destino ? <strong>{t.destino}</strong>
+              : t.problema ? <span style={{ color: NARANJA, fontSize: '0.78rem' }}>{t.problema}</span> : '—'}</td>
+            {repo ? <td style={td}>{t.cantidad > 0 || t.yaCargado ? stockDe(repo, t.destino) : '—'}</td> : null}
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  );
+}
+
 /** Distrinando: la tabla de talle del modelo. Las que no coinciden con lo que informa el proveedor no se pueden elegir. */
 function TablaTalle({ t, onTabla, ocupado }: { t: TablaItem; onTabla?: (tabla: string) => void; ocupado: boolean }) {
   const falta = t.hace && !t.elegida;
@@ -632,18 +666,20 @@ function PackFila({ pack, disabled, onCambio }: { pack?: PackCarga; disabled: bo
  * en qué talle de Shopify entra lo que llegó, elegido de los que tiene hoy el producto. Viene el automático (la
  * conversión de siempre); si no existe en Shopify, queda vacío y hay que elegirlo. Volver al automático: «automático».
  */
-function TalleShopify({ talle, destino, manual, problema, opciones, disabled, onCambio }: {
+function TalleShopify({ talle, destino, manual, problema, opciones, disabled, onCambio, enFila }: {
   talle: string; destino: string; manual: boolean; problema?: string; opciones: string[]; disabled: boolean; onCambio: (d: string) => void;
+  /** En la tabla de talles: siempre el desplegable, sin «→ en Shopify». */
+  enFila?: boolean;
 }) {
   // Un talle que se ve igual en Shopify no hace falta repetirlo: solo se muestra si cambia, falta o se eligió a mano.
   const igual = !manual && destino && destino.replace(',', '.').toUpperCase() === talle.replace(',', '.').toUpperCase();
   const [abierto, setAbierto] = useState(false);
-  if (igual && !abierto) {
+  if (igual && !abierto && !enFila) {
     return <button style={{ ...enlace, fontSize: '0.75rem', opacity: 0.7 }} disabled={disabled} title={`Entra en el talle ${destino} de Shopify. Tocá para elegir otro.`} onClick={() => setAbierto(true)}>cambiar talle</button>;
   }
   return (
     <label style={{ display: 'inline-flex', gap: 3, alignItems: 'center' }} title={problema ? `El ${talle}: ${problema}. Elegí en qué talle de Shopify entra.` : `Talle de Shopify donde entra el ${talle}`}>
-      <span style={{ opacity: 0.75 }}>→ en Shopify</span>
+      {!enFila && <span style={{ opacity: 0.75 }}>→ en Shopify</span>}
       <select value={destino} disabled={disabled} aria-label={`Talle de Shopify para ${talle}`} onChange={(ev) => onCambio(ev.target.value)}
         style={{ ...inputSt, padding: '2px 4px', borderColor: manual ? AMARILLO : !destino ? NARANJA : undefined }}>
         {!destino && <option value="">¿qué talle?</option>}
