@@ -31,13 +31,13 @@
 // ============================================================================
 import { claveCodigo, fmt, talleSinCantidadPegada, type FilaChecklist, type RenglonFactura, type ResultadoFactura } from './controlFacturas';
 import {
-  llegaAl50, textoCarga, type TablaItem, type AjustePrecio, type CubiertaOrden, type EleccionesCarga, type LineaFOId, type LineaOrdenId, type ModoVenta, type MoverVenta, type NoEntroCarga, type SepararId, type CargaFamily, type ItemCarga, type LineaReposicion, type OpcionCarga, type PackCarga, type PlanCarga, type ReposicionFamily,
+  llegaAl50, textoCarga, type AltaFamily, type TablaItem, type AjustePrecio, type CubiertaOrden, type EleccionesCarga, type LineaFOId, type LineaOrdenId, type ModoVenta, type MoverVenta, type NoEntroCarga, type SepararId, type CargaFamily, type ItemCarga, type LineaReposicion, type OpcionCarga, type PackCarga, type PlanCarga, type ReposicionFamily,
 } from './cargaFamily';
 import { esPrecioProtegido } from './conversePreciosFijos';
 import { margenPct } from './margen';
 import { packConocidoId, pareceCodigoPackId, unidadesPorPackId } from './packsId';
 import { CONVERSE_CODE_TABLE } from './converseCurvas';
-import { convTable1, convTable2, convTable3, convTable4, convTable5, convTable6, LOC_MARTINEZ_NOMBRE, precioId, redondear2, tablaDesdeEtiquetaTalle, talleShopifyLeCoq } from './syncLogic';
+import { calcWeightGrams, convTable1, convTable2, convTable3, convTable4, convTable5, convTable6, ID_DESCUENTO_GENERAL, ID_MARKUP, lecoqCategoryWord, LOC_MARTINEZ_NOMBRE, niceTitle, precioId, redondear2, redondear900, tablaDesdeEtiquetaTalle, talleShopifyLeCoq, tituloNuevoConverse, VENDOR_POR_MARCA } from './syncLogic';
 import { mismaSucursal } from './shopify';
 
 export const SUCURSAL_CARGA_ID = LOC_MARTINEZ_NOMBRE;
@@ -488,9 +488,22 @@ export function ajusteDe(p: ProductoId, ren: RenglonFactura, lineas: LineaReposi
   return {
     costoNuevo, precioActual, precios, margen, ok: precioActual !== null && llegaAl50(precioActual, costoNuevo),
     // 3-dic-2026 (gax): en la carga de iD solo los clásicos protegidos son básicos, y su precio no se toca.
-    basico: precio ? precio.basico : esPrecioProtegido(ren.codigo), protegido: !precio && esPrecioProtegido(ren.codigo), sugerido: precio ? precio.sugerido : precioId(ren.codigo, lista),
+    basico: precio ? precio.basico : esPrecioProtegido(ren.codigo), protegido: !precio && esPrecioProtegido(ren.codigo), sugerido: precio ? precio.sugerido : precioCargaId(ren.codigo, lista, costoNuevo),
     variantes: p.variantes.map((v) => ({ id: v.id, talle: v.talle })), costos, ponderados, conservan,
   };
+}
+/**
+ * Precio sugerido en la carga de iD (10-dic-2026, gax: «¿por qué estas no me las sugiere cargar al 50%?», A12975C a
+ * 154.900 = 41,7%). Desde el 3-dic solo los clásicos protegidos van a lista × 1,87; los demás de la lista vieja de
+ * básicos (CONVERSE_PRECIO_SUGERIDO) tienen que llegar al 50% como cualquiera, así que se sugiere lista × 2,27 al 900
+ * (y, si con esa bonificación no alcanza, el siguiente que llega).
+ */
+export function precioCargaId(codigo: string, lista: number, costo: number): number {
+  if (esPrecioProtegido(codigo)) return precioId(codigo, lista);
+  if (!(lista > 0)) return 0;
+  let p = redondear900(lista * ID_MARKUP);
+  for (let i = 0; i < 1000 && !llegaAl50(p, costo); i++) p += 1000;
+  return p;
 }
 /** Promedio ponderado en centavos (igual que lo verifica /api/prices): lo que hay a su costo + lo que llega. */
 export function costoPromedio(stock: number, costo: number, suma: number, costoNuevo: number): number {
@@ -608,6 +621,116 @@ function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefi
   return { ...base, ...sep, accion: { tipo: 'reposicion', productoId: p.id, titulo: p.titulo, lineas, etiquetar: false, ...etiquetar, ...(ajuste ? { ajuste } : {}), ...sepAccion, ...(mover.length ? { mover } : {}), ...(pack > 1 ? { pack } : {}) } };
 }
 
+/** Marca de un código de iD que no está en Shopify: Le Coq usa L + 2 letras + números o 7 números; lo demás, Converse. */
+export const marcaCodigoId = (codigo: string): Marca => (/^(L[A-Z]{2}\d{5,}P?|\d{7})$/.test(claveCodigo(codigo)) ? 'lecoq' : 'converse');
+
+/**
+ * Converse nuevo con talles numéricos (10-dic-2026): la tabla de talle se elige, como con un producto sin etiqueta
+ * (17-nov-2026). Ninguna viene elegida; la del maestro de iD se marca como sugerencia. Una tabla que no tiene un US que
+ * llegó no se puede elegir. null = no hace falta (Le Coq, ropa o talle único).
+ */
+export function tablaAltaId(fila: FilaChecklist, elegida: string | undefined): TablaItem | null {
+  const us = [...new Set((fila.talles ?? []).filter((t) => t.cantidad > 0).map((t) => normTalleProv(t.talle)).filter(esNumero).map((t) => fmtNum(numeroProveedor('converse', t))))];
+  if (marcaCodigoId(fila.codigo) !== 'converse' || !us.length) return null;
+  const maestro = TABLAS_CONVERSE.find((t) => t.nro === CONVERSE_CODE_TABLE[fila.codigo.toUpperCase()]);
+  const evaluadas = TABLAS_CONVERSE.map((t) => {
+    const falta = us.find((u) => !t.tabla[u]);
+    return { ...t, bloqueo: falta ? `no tiene el US ${falta}` : '' };
+  });
+  const valida = evaluadas.find((t) => t.etiqueta === elegida && !t.bloqueo);
+  const conv = (t: typeof evaluadas[number]) => us.map((u) => `US ${u} → ${t.tabla[u]}`).join(', ');
+  return {
+    elegida: valida ? valida.etiqueta : '',
+    actual: null,
+    hace: true,
+    avisos: [`Es un producto nuevo: elegí la tabla de talle mirando la caja (o la tabla de la web). Se le pone como etiqueta.${maestro ? ` El maestro de iD dice ${maestro.etiqueta.replace('TABLA DE TALLE ', '')}, pero a veces se equivoca.` : ''}`],
+    opciones: [
+      { clave: '', etiqueta: 'Elegí la tabla de talle…' },
+      ...evaluadas.map((t) => ({
+        clave: t.etiqueta,
+        etiqueta: `${t.etiqueta}${t === evaluadas.find((x) => x.nro === maestro?.nro) ? ' (sugerida por el maestro)' : ''}${t.bloqueo ? '' : `: ${conv(t)}`}`,
+        ...(t.bloqueo ? { bloqueo: t.bloqueo } : {}),
+      })),
+    ],
+  };
+}
+
+type BaseItem = Pick<ItemCarga, 'codigo' | 'descripcion' | 'unidades' | 'firma' | 'talles' | 'pack'>;
+/**
+ * iD: un artículo que llegó y no está en Shopify se crea en la carga (10-dic-2026, gax: «esto debería crearlo acá y
+ * hacer lo de la foto»), con las reglas de Sincronización: título (`tituloNuevoConverse` / «Categoría Le Coq Sportif
+ * Nombre»), precio `precioId` de la lista por unidad, costo lista − bonificación de la factura (10% si no la trae),
+ * SKU código-talle, etiquetas código + tabla de talle (Converse calzado), 900 g, activo y en Point of Sale. Solo los
+ * talles que llegaron, con su stock en Martínez; en iD quedan dados de alta en 0 para la próxima sincronización.
+ * Foto obligatoria y etiqueta PENDIENTE DE FOTOS (`crearAlta`).
+ */
+function altaId(base: BaseItem, c: FilaChecklist, descripcion: string, ren: RenglonFactura | undefined, pack: number, elegida: string | undefined, idLocationId?: string): ItemCarga {
+  const bloqueado = (motivo: string, extra: Partial<ItemCarga> = {}): ItemCarga => ({ ...base, ...extra, estado: 'bloqueado', motivo, opciones: [] });
+  const marca = marcaCodigoId(c.codigo);
+  const lista = (Number(ren?.precioUnitario) || 0) / pack;
+  if (!(lista > 0)) return bloqueado('No está en Shopify y la factura no trae su precio de lista: no lo puedo crear. Crealo desde Sincronización (con el archivo de iD) y armá la carga de nuevo.');
+  const bonif = Number(ren?.bonificacion) > 0 ? Number(ren?.bonificacion) : ID_DESCUENTO_GENERAL * 100;
+  const tabla = tablaAltaId(c, elegida);
+  const conv = tabla?.elegida ? tablaConverse(tabla.elegida)?.tabla : undefined;
+  const llegan = (c.talles ?? []).filter((t) => t.cantidad > 0);
+  const unico = llegan.length > 0 && llegan.every((t) => esSinTalle(t.talle));
+  // Talle del remito → talle de Shopify.
+  const destinos: Record<string, { destino: string; problema?: string }> = {};
+  for (const t of llegan) {
+    const tp = normTalleProv(t.talle);
+    if (unico) destinos[t.talle] = { destino: 'TU' };
+    else if (!esNumero(tp)) destinos[t.talle] = { destino: tp };
+    else if (marca === 'lecoq') destinos[t.talle] = { destino: talleShopifyLeCoq(fmtNum(numeroProveedor('lecoq', tp)), descripcion) };
+    else if (!conv) destinos[t.talle] = { destino: '', problema: 'elegí la tabla de talle abajo' };
+    else {
+      const ar = conv[fmtNum(numeroProveedor('converse', tp))];
+      destinos[t.talle] = ar ? { destino: ar } : { destino: '', problema: `el US ${fmtNum(numeroProveedor('converse', tp))} no está en esa tabla` };
+    }
+  }
+  const talles = base.talles?.map((t) => (destinos[t.talle] ? { ...t, destino: destinos[t.talle].destino, ...(destinos[t.talle].problema ? { problema: destinos[t.talle].problema } : {}) } : t));
+  const conT: BaseItem = { ...base, ...(talles ? { talles } : {}) };
+  const extra = tabla ? { tabla } : {};
+  if (tabla && !tabla.elegida) return { ...bloqueado('No está en Shopify: se crea nuevo. Elegí abajo la tabla de talle para saber en qué talle va cada par.', extra), ...conT, ...extra };
+  const sinDestino = llegan.filter((t) => !destinos[t.talle]?.destino);
+  if (sinDestino.length) return { ...bloqueado(`No sé en qué talle de Shopify va: ${sinDestino.map((t) => `${t.talle} (${destinos[t.talle]?.problema ?? 'sin talle'})`).join(', ')}.`, extra), ...conT, ...extra };
+  const porTalle = new Map<string, number>();
+  for (const t of llegan) {
+    const d = destinos[t.talle].destino;
+    if (porTalle.has(d)) return { ...bloqueado(`Dos talles del remito van al mismo talle ${d} de Shopify: revisá el remito.`, extra), ...conT, ...extra };
+    porTalle.set(d, t.cantidad);
+  }
+  const numericos = llegan.some((t) => esNumero(normTalleProv(t.talle)));
+  const kind = unico ? 0 : marca === 'converse' && numericos ? (tablaConverse(tabla?.elegida)?.nro ?? 1) : -1;
+  const nombre = descripcion.replace(/\s+/g, ' ').trim();
+  let titulo: string, productType: string;
+  if (marca === 'converse') {
+    titulo = tituloNuevoConverse(nombre, kind);
+    productType = kind >= 1 ? 'Zapatillas' : '';
+  } else {
+    const cat = lecoqCategoryWord(nombre, numericos ? [...porTalle.keys()][0] : '');
+    titulo = `${cat} Le Coq Sportif ${niceTitle(nombre.replace(/\bWOMEN\b/gi, 'Mujer'))}`.replace(/\s+/g, ' ').trim();
+    productType = cat;
+  }
+  const costo = redondear2(lista * (1 - bonif / 100));
+  const precio = precioCargaId(c.codigo.toUpperCase(), lista, costo);
+  const codigo = c.codigo.toUpperCase();
+  const variantes = [...porTalle].map(([talle, cantidad]) => (unico
+    ? { talle: 'Default Title', sku: codigo, cantidad }
+    : { talle, sku: `${codigo}-${talle}`, cantidad }));
+  const etiquetas = [codigo, ...(kind >= 1 && tabla?.elegida ? [tabla.elegida] : [])];
+  const accion: AltaFamily = {
+    tipo: 'alta', titulo, productType, etiquetas, gramos: calcWeightGrams(marca), precio, costo, variantes,
+    vendor: VENDOR_POR_MARCA[marca], ...(unico ? { opcion: 'Title' } : {}),
+    ...(idLocationId ? { ceroEn: [idLocationId] } : {}),
+  };
+  const avisos = [
+    `No está en Shopify: se crea nuevo con lo que llegó (${variantes.map((v) => `${v.talle === 'Default Title' ? 'TU' : v.talle}:${v.cantidad}`).join(' ')}) en ${SUCURSAL_CARGA_ID}. Solo los talles que llegaron; los demás los suma Sincronización.`,
+    ...(idLocationId ? [`En ${SUCURSAL_ID} queda dado de alta en 0: el stock de iD lo pone la sincronización.`] : [`No encontré la sucursal ${SUCURSAL_ID}: el producto queda sin alta ahí.`]),
+    `Precio ${fmt(precio)} (lista ${fmt(lista)}${pack > 1 ? ` por unidad, pack de ${pack}` : ''} × ${esPrecioProtegido(codigo) ? '1,87: modelo clásico protegido' : '2,27, terminado en 900'}) y costo ${fmt(costo)} (lista − ${String(bonif).replace('.', ',')}%): margen ${String(Math.floor((margenPct(precio, costo) ?? 0) * 10) / 10).replace('.', ',')}%.`,
+  ];
+  return { ...conT, ...extra, estado: 'listo', motivo: '', opciones: [{ clave: 'alta', etiqueta: 'Crear producto nuevo', accion, avisos }] };
+}
+
 const NO_CARGAR: OpcionCarga = { clave: 'no', etiqueta: 'No cargar este artículo', accion: null, avisos: [] };
 
 /**
@@ -699,8 +822,9 @@ export function planCargaId(r: ResultadoFactura, estado: EstadoCargaId, cargas: 
     if (sinTalleRemito && !unidades) return bloqueado(`El remito no dice los talles: escribí arriba cuántas unidades llegaron de cada talle (${queDice}). Si no llegó, «Sacar de la carga (no llegó)».`);
     if (!unidades) return bloqueado(cambiadas.length ? 'Pusiste 0 en todos los talles: no hay nada para cargar.' : c.retirado ? 'Todo lo que llegó salió para órdenes: no hay nada para cargar.' : 'No tiene cantidades.');
     if (!buscable(c.codigo.toUpperCase())) return bloqueado('El código tiene caracteres que no puedo buscar en Shopify: cargalo a mano.');
-    if (!ids.length) return bloqueado('No está en Shopify: crealo desde Sincronización (con el archivo de iD) y armá la carga de nuevo.');
     if (pk.error) return bloqueado(`${pk.error} Escribí cuántas unidades trae cada pack.`);
+    // No está en Shopify: se crea acá, con foto (10-dic-2026, gax: «esto debería crearlo acá y hacer lo de la foto»).
+    if (!ids.length) return altaId(base, c, descripcion, ren, n, tablas.get(c.codigo), estado.idLocationId);
     // Converse sin etiqueta TABLA DE TALLE: se elige la tabla (17-nov-2026, gax).
     const tabla = sinTalleRemito ? null : tablaCargaId(c, ids.map((id) => estado.productos[id]), tablas.get(c.codigo));
     const conTabla = (x: ItemCarga): ItemCarga => (tabla ? { ...x, tabla } : x);
@@ -726,7 +850,7 @@ export function planCargaId(r: ResultadoFactura, estado: EstadoCargaId, cargas: 
     if (ids.length === 1) return conTabla(opciones[0].bloqueo ? { ...bloqueado(opciones[0].bloqueo), opciones: opciones[0].separar ? opciones : [] } : { ...base, estado: 'listo', motivo: '', opciones });
     return conTabla({ ...base, estado: 'elegir', motivo: `El código está en ${ids.length} productos de Shopify: elegí en cuál sumar el stock.`, opciones: [NO_CARGAR, ...opciones] });
   });
-  return { entregaId: f.id, locationId: estado.locationId, posId: null, items, avisos, sucursal: SUCURSAL_CARGA_ID, ...(estado.ordenesId ? { ordenesId: estado.ordenesId } : {}), ...(estado.idLocationId ? { idLocationId: estado.idLocationId } : {}) };
+  return { entregaId: f.id, locationId: estado.locationId, posId: estado.posId ?? null, items, avisos, sucursal: SUCURSAL_CARGA_ID, ...(estado.ordenesId ? { ordenesId: estado.ordenesId } : {}), ...(estado.idLocationId ? { idLocationId: estado.idLocationId } : {}) };
 }
 
 /**

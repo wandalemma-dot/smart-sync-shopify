@@ -882,7 +882,7 @@ export default function ControlFacturas() {
       // mostrar las ventas que lo esperan.
       const faltan = dis ? [] : noEntroDeEntrega(r.factura.id, d, p);
       const codigos = [...r.checklist.map((c) => c.codigo), ...faltan.map((x) => x.codigo)];
-      const estado = await leerEstadoCargaId(codigos, shopifyGraphQL, dis ? { ventasId: false, pos: true } : {});
+      const estado = await leerEstadoCargaId(codigos, shopifyGraphQL, dis ? { ventasId: false, pos: true } : { pos: true });
       if (!sigue(p)) return;
       setDatos({ ...VACIO, ...d });
       // Lo que ya se sacó antes porque no llegó sigue sacado (queda guardado).

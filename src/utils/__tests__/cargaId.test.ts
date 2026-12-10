@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { accionesElegidas, bajaConMargen, ejecutarCargaFamily, leerPrecio, sugeridoBaja, llegaAl50, precioAEscribir, resumenCarga, type CargaFamily, type DepsCarga, type ItemCarga } from '../cargaFamily';
 import {
-  ajusteDe, costoPromedio, entregaArchivada, estadoCargaFactura, firmaCargaId, formasCodigo, leerEstadoCargaId, leerPendientesId, leerVentasId, noEntraronId, ordenesQueSalen, refRemito, textoNoEntraron, packDeCarga, planCargaId, precioYCostoAntes, separarDe, sinCantidadPegadaLeCoq, talleEnShopify, tablaCargaId,
+  ajusteDe, costoPromedio, marcaCodigoId, precioCargaId, entregaArchivada, estadoCargaFactura, firmaCargaId, formasCodigo, leerEstadoCargaId, leerPendientesId, leerVentasId, noEntraronId, ordenesQueSalen, refRemito, textoNoEntraron, packDeCarga, planCargaId, precioYCostoAntes, separarDe, sinCantidadPegadaLeCoq, talleEnShopify, tablaCargaId,
   type EstadoCargaId, type OrdenPendienteId, type ProductoId, type VarianteId,
 } from '../cargaId';
 import { diferenciasDeTalles, netosDeCarga, textoAvisoTalles } from '../avisoTalles';
@@ -200,7 +200,6 @@ describe('iD: vista previa de la carga', () => {
       // 21-nov-2026: con el producto en Shopify, se escriben los talles en la vista previa.
       [fila(null), estado(), /escribí arriba cuántas unidades llegaron de cada talle/],
       [fila([{ talle: 'S', cantidad: 0, retirado: 2 }], { retirado: 2 }), estado(), /salió para órdenes/],
-      [fila([{ talle: 'S', cantidad: 2 }]), { locationId: LOC, porCodigo: { CTO0325003: [] }, productos: {} }, /crealo desde Sincronización/],
       [fila([{ talle: 'XXL', cantidad: 2 }]), estado(), /no existe el talle XXL/],
       [fila([{ talle: 'S', cantidad: 2 }]), estado({ ...remera(), vendor: 'Vans' }), /no de Converse ni Le Coq/],
     ];
@@ -1082,5 +1081,80 @@ describe('Le Coq: talle con la cantidad pegada (9-dic-2026, factura iD 0016-0000
     expect(sinCantidadPegadaLeCoq(f, [R2024()]).talles).toEqual([{ talle: '39', cantidad: 4 }, { talle: '40/2', cantidad: 3 }, { talle: 'C6/7', cantidad: 7 }]);
     expect(sinCantidadPegadaLeCoq(f, [R2024('Converse')])).toBe(f);
     expect(sinCantidadPegadaLeCoq(f, [undefined])).toBe(f);
+  });
+});
+
+describe('iD: crear en la carga lo que no está en Shopify (10-dic-2026, gax: «esto debería crearlo acá y hacer lo de la foto»)', () => {
+  const vacio = (codigo: string): EstadoCargaId => ({ locationId: LOC, porCodigo: { [codigo]: [] }, productos: {}, idLocationId: 'gid://shopify/Location/ID', posId: 'gid://shopify/Publication/POS' });
+  const zapa = (talles: FilaChecklist['talles']): FilaChecklist => ({ codigo: 'A11934C', descripcion: 'LOUIE LOPEZ PRO 2 OX BLACK/WHITE/BLACK', cantidad: 5, talles, nota: '' });
+  const renZapa = (precio = 60000): RenglonFactura => ({ codigo: 'A11934C', descripcion: 'LOUIE LOPEZ PRO 2 OX BLACK/WHITE/BLACK', precioUnitario: precio, bonificacion: 10, cantidad: 5, total: 0 });
+  it('ropa Converse: se crea con las reglas de Sincronización, stock en Martínez y en 0 en iD', () => {
+    const plan = planCargaId(resultado([fila([{ talle: 'S', cantidad: 2 }, { talle: 'M', cantidad: 1 }])]), vacio('CTO0325003'), {});
+    const it = plan.items[0];
+    expect(it.estado).toBe('listo');
+    expect(plan.posId).toBe('gid://shopify/Publication/POS');
+    const a = it.opciones[0].accion as Extract<typeof it.opciones[0]['accion'], { tipo: 'alta' }>;
+    expect(a.tipo).toBe('alta');
+    expect(a.titulo).toMatch(/^Remera Converse Star Chevron/);
+    expect(a.vendor).toBe('Converse');
+    expect(a.precio).toBe(56900); // 25.000 × 2,27 = 56.750 → 56.900
+    expect(a.costo).toBe(22500);
+    expect(a.variantes).toEqual([{ talle: 'S', sku: 'CTO0325003-S', cantidad: 2 }, { talle: 'M', sku: 'CTO0325003-M', cantidad: 1 }]);
+    expect(a.etiquetas).toEqual(['CTO0325003']);
+    expect(a.ceroEn).toEqual(['gid://shopify/Location/ID']);
+    expect(it.opciones[0].avisos.join(' ')).toMatch(/se crea nuevo con lo que llegó/);
+  });
+  it('zapatilla Converse: hay que elegir la tabla de talle; con la tabla, va el talle AR y la etiqueta', () => {
+    const r = resultado([zapa([{ talle: '8.0', cantidad: 2 }, { talle: '9.5', cantidad: 3 }])], [renZapa()]);
+    const sin = planCargaId(r, vacio('A11934C'), {}).items[0];
+    expect(sin.estado).toBe('bloqueado');
+    expect(sin.motivo).toMatch(/Elegí abajo la tabla de talle/);
+    expect(sin.tabla?.elegida).toBe('');
+    const con = planCargaId(r, vacio('A11934C'), {}, new Map(), new Map(), new Map(), new Map([['A11934C', 'TABLA DE TALLE CONVERSE 1']])).items[0];
+    expect(con.estado).toBe('listo');
+    const a = con.opciones[0].accion as Extract<typeof con.opciones[0]['accion'], { tipo: 'alta' }>;
+    expect(a.titulo).toMatch(/^Zapatillas Converse Louie Lopez Pro 2 Ox/);
+    expect(a.productType).toBe('Zapatillas');
+    expect(a.variantes.map((v) => [v.talle, v.sku, v.cantidad])).toEqual([['40', 'A11934C-40', 2], ['42', 'A11934C-42', 3]]);
+    expect(a.etiquetas).toEqual(['A11934C', 'TABLA DE TALLE CONVERSE 1']);
+    expect(con.talles?.map((t) => t.destino)).toEqual(['40', '42']);
+  });
+  it('Le Coq calzado: un talle menos, vendor Le Coq Sportif', () => {
+    const f: FilaChecklist = { codigo: 'LFN9924059', descripcion: 'VELOCE ACTION', cantidad: 2, talles: [{ talle: '040', cantidad: 2 }], nota: '' };
+    const it = planCargaId(resultado([f], [{ codigo: 'LFN9924059', descripcion: 'VELOCE ACTION', precioUnitario: 50000, bonificacion: 10, cantidad: 2, total: 0 }]), vacio('LFN9924059'), {}).items[0];
+    const a = it.opciones[0].accion as Extract<typeof it.opciones[0]['accion'], { tipo: 'alta' }>;
+    expect(a.vendor).toBe('Le Coq Sportif');
+    expect(a.variantes).toEqual([{ talle: '39', sku: 'LFN9924059-39', cantidad: 2 }]);
+    expect(a.titulo).toMatch(/^Zapatillas Le Coq Sportif Veloce Action/);
+    expect(marcaCodigoId('2210739')).toBe('lecoq');
+    expect(marcaCodigoId('A11934C')).toBe('converse');
+  });
+  it('sin precio de lista en la factura no se crea', () => {
+    const it = planCargaId(resultado([fila([{ talle: 'S', cantidad: 2 }])], [renglon(0)]), vacio('CTO0325003'), {}).items[0];
+    expect(it.estado).toBe('bloqueado');
+    expect(it.motivo).toMatch(/no trae su precio de lista/);
+  });
+});
+
+describe('iD: precio sugerido de la carga (10-dic-2026, gax: «¿por qué estas no me las sugiere cargar al 50%?»)', () => {
+  it('un básico viejo que no está protegido (A12975C) sugiere lista × 2,27 y llega al 50%', () => {
+    // 154.900 = lista × 1,87: daba 41,7%.
+    const lista = 82835, costo = 74551.5;
+    const p = precioCargaId('A12975C', lista, costo);
+    expect(p).toBe(188900);
+    expect(llegaAl50(p, costo)).toBe(true);
+  });
+  it('los protegidos siguen a lista × 1,87', () => {
+    expect(precioCargaId('156991C', 50000, 45000)).toBe(93500);
+  });
+  it('si con la bonificación de la factura no alcanza, sube al siguiente que llega', () => {
+    const p = precioCargaId('A99999C', 50000, 50000); // sin descuento
+    expect(llegaAl50(p, 50000)).toBe(true);
+    expect(p % 1000).toBe(900);
+  });
+  it('el botón de la carga usa ese precio', () => {
+    const a = ajusteDe(remera(), renglon(82835, 'A12975C'), [])!;
+    expect(a.sugerido).toBe(188900);
+    expect(a.basico).toBe(false);
   });
 });

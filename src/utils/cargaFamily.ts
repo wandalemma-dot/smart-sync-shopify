@@ -383,6 +383,8 @@ export interface AltaFamily {
    * (api/foto-producto.js). Sin ninguna, el producto nuevo no se crea.
    */
   fotos?: string[];
+  /** iD (10-dic-2026): otras sucursales donde el producto nuevo queda dado de alta en 0 (la de iD). */
+  ceroEn?: string[];
 }
 export interface LineaReposicion { talle: string; inventoryItemId: string; actual: number | null; suma: number }
 /**
@@ -971,7 +973,7 @@ async function crearAlta(codigo: string, a: AltaFamily, plan: PlanCarga, deps: D
       price: String(a.precio),
       inventoryItem: { sku: v.sku, cost: String(a.costo), tracked: true, measurement: { weight: { value: a.gramos, unit: 'GRAMS' } } },
       ...(v.barcode ? { barcode: v.barcode } : {}),
-      inventoryQuantities: [{ locationId: plan.locationId, name: 'available', quantity: v.cantidad }],
+      inventoryQuantities: [{ locationId: plan.locationId, name: 'available', quantity: v.cantidad }, ...(a.ceroEn ?? []).filter((l) => l !== plan.locationId).map((locationId) => ({ locationId, name: 'available', quantity: 0 }))],
     })),
     files: archivosDeFotos(a.fotos, a.titulo),
   };

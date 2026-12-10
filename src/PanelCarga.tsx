@@ -473,13 +473,14 @@ function TallesFilasId({ it, a, ocupado, onCantidad, onTalleId }: {
   onCantidad: (talle: string, n: number) => void; onTalleId?: (talle: string, destino: string) => void;
 }) {
   const repo = a?.tipo === 'reposicion' ? a : undefined;
+  const alta = a?.tipo === 'alta';
   const th: CSSProperties = { textAlign: 'left', fontWeight: 600, fontSize: '0.76rem', opacity: 0.7, padding: '2px 16px 4px 0', whiteSpace: 'nowrap' };
   const td: CSSProperties = { padding: '4px 16px 4px 0', borderTop: '1px solid rgba(255,255,255,0.08)', whiteSpace: 'nowrap', verticalAlign: 'middle' };
   return (
     <div style={{ marginTop: 6, overflowX: 'auto' }}>
       <table style={{ borderCollapse: 'collapse' }}>
         <thead><tr>
-          <th style={th}>Talle que llegó</th><th style={th}>{it.pack && it.pack.unidades > 1 ? 'Unidades' : 'Cantidad'}</th><th style={th}>Talle en Shopify</th>{repo ? <th style={th}>Stock en Martínez</th> : null}
+          <th style={th}>Talle que llegó</th><th style={th}>{it.pack && it.pack.unidades > 1 ? 'Unidades' : 'Cantidad'}</th><th style={th}>Talle en Shopify</th>{repo || alta ? <th style={th}>Stock en Martínez</th> : null}
         </tr></thead>
         <tbody>{(it.talles ?? []).map((t) => (
           <tr key={t.talle}>
@@ -491,7 +492,7 @@ function TallesFilasId({ it, a, ocupado, onCantidad, onTalleId }: {
                 opciones={t.enShopify} disabled={ocupado} onCambio={(d) => onTalleId(t.talle, d)} />
               : t.destino ? <strong>{t.destino}</strong>
               : t.problema ? <span style={{ color: NARANJA, fontSize: '0.78rem' }}>{t.problema}</span> : '—'}</td>
-            {repo ? <td style={td}>{t.cantidad > 0 || t.yaCargado ? stockDe(repo, t.destino) : '—'}</td> : null}
+            {repo ? <td style={td}>{t.cantidad > 0 || t.yaCargado ? stockDe(repo, t.destino) : '—'}</td> : alta ? <td style={td}>{t.cantidad > 0 ? `nuevo con ${t.cantidad}` : '—'}</td> : null}
           </tr>
         ))}</tbody>
       </table>
