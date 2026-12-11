@@ -11,6 +11,7 @@ import { fmt } from './utils/controlFacturas';
 import { bajaConMargen, fotosFaltantes, leerPrecio, precioAEscribir, sugeridoBaja, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type TalleBloqueado, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
 import { margenPct } from './utils/margen';
 import { ordenesQueSalen, textoNoEntraron, type OrdenQueSale } from './utils/cargaId';
+import { ordenarTalles } from './utils/ordenTalles.js';
 import { Copiar } from './EntregasPartes';
 import { botonChico, botonPrincipal, enlace, inputSt } from './utils/entregasUi';
 import { esTalleUS, talleUS } from './utils/talleDistrinando';
@@ -22,7 +23,7 @@ const COLOR_ITEM = { listo: 'inherit', elegir: '#fbbf24', bloqueado: '#f87171', 
 const VERDE = '#34d399', AMARILLO = '#fbbf24', ROJO = '#f87171', VIOLETA = '#a78bfa', NARANJA = '#fb923c';
 type Eleccion = EleccionesCarga[string];
 
-export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, explicacion, onCantidad, onTabla, onDestino, onTalleId, sinTildar, onSku, onQuitarTalle, onQuitar, onMailSolo, onPack, onColores }: {
+export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, explicacion, onCantidad, onTabla, onDestino, onTalleId, sinTildar, onSku, onQuitarTalle, onQuitar, onMailSolo, onPack, onColores, tallesEnFilas }: {
   plan: PlanCarga; ocupado: boolean; onConfirmar: (e: EleccionesCarga) => void; onCancelar: () => void;
   sucursal: string; explicacion: string;
   /** iD: lo vendido en iD se separa; «cargarlo igual» lo suma (si ya se separó antes); «pasar» lo suma y mueve la venta a Martínez. */
@@ -48,6 +49,11 @@ export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, e
   onPack?: (codigo: string, n: number | undefined) => void;
   /** Target (20-nov-2026, gax): los colores de un artículo, cada uno un producto aparte (null = sin colores). */
   onColores?: (codigo: string, colores: ColorTarget[] | null) => void;
+  /**
+   * Marketplaces (11-dic-2026, gax: «que los talles se vean más ordenaditos… como hicimos con iD»): los talles de cada
+   * artículo van en una tabla, uno por fila (talle, cantidad y cómo queda el stock). Solo se ven: no se editan acá.
+   */
+  tallesEnFilas?: boolean;
 }) {
   const quitados = new Set(plan.quitados ?? []);
   const [elecciones, setElecciones] = useState<EleccionesCarga>(() =>
@@ -86,7 +92,8 @@ export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, e
           onTalleId={onTalleId && ((t, d) => onTalleId(it.codigo, t, d))}
           onSku={onSku && ((t, k) => onSku(it.codigo, t, k))} onQuitarTalle={onQuitarTalle && ((t) => onQuitarTalle(it.codigo, t))}
           onQuitar={onQuitar && it.estado !== 'cargado' ? () => onQuitar(it.codigo, true) : undefined} ocupado={ocupado}
-          onPack={onPack && ((n) => onPack(it.codigo, n))} onColores={onColores && ((c) => onColores(it.codigo, c))} />)}
+          onPack={onPack && ((n) => onPack(it.codigo, n))} onColores={onColores && ((c) => onColores(it.codigo, c))}
+          filas={tallesEnFilas ? sucursal : undefined} />)}
       <OrdenesQueSalen ordenes={ordenesQueSalen(plan, efectivas, sinTildar)} />
       {plan.noEntraron && plan.noEntraron.length > 0 && <NoEntraron items={plan.noEntraron} factura="" />}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
@@ -172,13 +179,15 @@ export function NoEntraron({ items, factura }: { items: NoEntroCarga[]; factura:
 /** Con una sola cosa para hacer, una casilla deja dejarlo para otro día (lo que no llegó todavía). */
 const esCasilla = (it: ItemCarga) => it.estado === 'listo' && it.opciones.length === 1;
 
-function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onTalleId, onSku, onQuitarTalle, onQuitar, ocupado, sinTildar, onPack, onColores }: {
+function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onTalleId, onSku, onQuitarTalle, onQuitar, ocupado, sinTildar, onPack, onColores, filas }: {
   it: ItemCarga; eleccion?: Eleccion; onElegir: (c: Partial<Eleccion>) => void;
   onCantidad?: (talle: string, n: number) => void; onTabla?: (tabla: string) => void; onDestino?: (talle: string, destino: string) => void;
   onTalleId?: (talle: string, destino: string) => void;
   onSku?: (talle: string, sku: string) => void; onQuitarTalle?: (talle: string) => void; onQuitar?: () => void;
   ocupado: boolean; sinTildar?: boolean; onPack?: (n: number | undefined) => void;
   onColores?: (c: ColorTarget[] | null) => void;
+  /** Marketplaces: los talles en filas, solo para ver. Es la sucursal donde se suma. */
+  filas?: string;
 }) {
   const [packAbierto, setPackAbierto] = useState(false);
   const op = it.opciones.find((o) => o.clave === (eleccion?.clave ?? it.opciones[0]?.clave));
@@ -187,6 +196,7 @@ function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onT
   const fuera = casilla && !a;
   // El cartel «vendido en iD» se ve aunque el artículo todavía no esté tildado.
   const sep = op ?? (casilla ? it.opciones[0] : undefined);
+  const altaEnFilas = !!filas && a?.tipo === 'alta' && !a.variantes.every((v) => v.talle === 'Default Title');
   return (
     <div style={{ borderTop: '2px solid rgba(255,255,255,0.2)', padding: '14px 0 12px', fontSize: '0.84rem', lineHeight: 1.55 }}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -231,10 +241,19 @@ function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onT
         {a.precioEditable && <PrecioAlta a={a} precio={eleccion?.precio} disabled={ocupado} onPrecio={(precio) => onElegir({ precio })} />}
         <FotosAlta fotos={eleccion?.fotos ?? []} nombre={eleccion?.titulo ?? a.titulo} disabled={ocupado} onFotos={(fotos) => onElegir({ fotos })} />
         <div style={{ opacity: 0.8, marginTop: 2 }}>
-          {a.vendor ? `Marca ${a.vendor} · ` : ''}Tipo {a.productType}{a.precioEditable ? '' : ` · precio ${fmt(a.precio)}`}{a.lista ? (a.precio > Math.round(a.lista * 2) ? ` (lista ${fmt(a.lista)} × 2 = ${fmt(Math.round(a.lista * 2))} no llega al 50%: subido)` : ` (lista ${fmt(a.lista)} × 2)`) : ''} · costo {fmt(a.costo)}{a.lista && a.bonificacion ? ` (lista − ${a.bonificacion}%)` : ''}{a.lista ? ` · margen ${pct(margenPct(a.precio, a.costo))}` : ''} · {a.variantes.map((v) => `${v.talle === 'Default Title' ? 'sin talle' : v.talle}:${v.cantidad}`).join(' ')} · SKU {a.variantes[0]?.sku}{a.variantes.length > 1 ? '…' : ''} · etiquetas {a.etiquetas.join(', ')}
+          {a.vendor ? `Marca ${a.vendor} · ` : ''}Tipo {a.productType}{a.precioEditable ? '' : ` · precio ${fmt(a.precio)}`}{a.lista ? (a.precio > Math.round(a.lista * 2) ? ` (lista ${fmt(a.lista)} × 2 = ${fmt(Math.round(a.lista * 2))} no llega al 50%: subido)` : ` (lista ${fmt(a.lista)} × 2)`) : ''} · costo {fmt(a.costo)}{a.lista && a.bonificacion ? ` (lista − ${a.bonificacion}%)` : ''}{a.lista ? ` · margen ${pct(margenPct(a.precio, a.costo))}` : ''}{altaEnFilas ? '' : ` · ${a.variantes.map((v) => `${v.talle === 'Default Title' ? 'sin talle' : v.talle}:${v.cantidad}`).join(' ')}`} · SKU {a.variantes[0]?.sku}{a.variantes.length > 1 ? '…' : ''} · etiquetas {a.etiquetas.join(', ')}
         </div>
+        {altaEnFilas && <TallesVer filas={a.variantes.map((v) => ({ talle: v.talle, cantidad: v.cantidad, stock: `nuevo con ${v.cantidad}` }))} sucursal={filas!} />}
       </div>}
-      {a?.tipo === 'reposicion' && !op?.partes && <Reposicion a={a} enFilas={onCantidad && (onDestino || onTalleId) && it.talles?.length ? it.talles.map((t) => t.destino ?? '') : []} />}
+      {a?.tipo === 'reposicion' && !op?.partes && (filas && !onCantidad
+        ? <>
+          <Reposicion a={a} enFilas={[...a.lineas.map((l) => l.talle), ...(a.crear ?? []).map((c) => c.talle)]} />
+          <TallesVer sucursal={filas} filas={[
+            ...a.lineas.map((l) => ({ talle: l.talle, cantidad: l.suma, stock: l.actual === null ? `alta con ${l.suma}` : `${l.actual} → ${l.actual + l.suma}` })),
+            ...(a.crear ?? []).map((c) => ({ talle: c.talle, cantidad: c.suma, stock: `talle nuevo con ${c.suma}` })),
+          ]} />
+        </>
+        : <Reposicion a={a} enFilas={onCantidad && (onDestino || onTalleId) && it.talles?.length ? it.talles.map((t) => t.destino ?? '') : []} />)}
       {a?.tipo === 'reposicion' && !op?.partes && a.ajuste && <Ajuste a={a.ajuste} precio={eleccion?.precio} onPrecio={(precio) => onElegir({ precio })} />}
       {op?.avisos.map((x, i) => <div key={i} style={{ color: AMARILLO, marginTop: 6, fontSize: '0.8rem' }}>⚠️ {x}</div>)}
       </div>
@@ -460,6 +479,33 @@ function TallesFilas({ it, a, ocupado, onCantidad, onDestino, onSku, onQuitarTal
         </table>
       </div>
       <div style={{ marginTop: 4 }}><AgregarTalle disabled={ocupado} existentes={(it.talles ?? []).map((t) => t.talle)} onAgregar={(t, n) => onCantidad(t, n)} /></div>
+    </div>
+  );
+}
+
+/**
+ * Marketplaces (11-dic-2026, gax: «que los talles se vean más ordenaditos, tipo con una S, una rayita, un 2 al lado…
+ * como hicimos con iD»): un talle por fila, ordenados (S, M, L…; 35, 36…), con cuánto llegó y cómo queda el stock.
+ * Solo para ver: las cantidades se corrigen en la planilla o el remito.
+ */
+function TallesVer({ filas, sucursal }: { filas: { talle: string; cantidad: number; stock: string }[]; sucursal: string }) {
+  const orden = ordenarTalles(filas.map((f) => f.talle));
+  const lista = orden ? orden.map((t) => filas.find((f) => f.talle === t)!).filter(Boolean) : filas;
+  const th: CSSProperties = { textAlign: 'left', fontWeight: 600, fontSize: '0.76rem', opacity: 0.7, padding: '2px 16px 4px 0', whiteSpace: 'nowrap' };
+  const td: CSSProperties = { padding: '3px 16px 3px 0', borderTop: '1px solid rgba(255,255,255,0.08)', whiteSpace: 'nowrap', verticalAlign: 'middle' };
+  const lugar = sucursal.replace(/^[^\p{L}\p{N}]+/u, '').trim() || sucursal;
+  return (
+    <div style={{ marginTop: 6, overflowX: 'auto' }}>
+      <table style={{ borderCollapse: 'collapse' }} aria-label="Talles">
+        <thead><tr><th style={th}>Talle</th><th style={th}>Cantidad</th><th style={th}>Stock en {lugar}</th></tr></thead>
+        <tbody>{lista.map((f) => (
+          <tr key={f.talle}>
+            <td style={td}><strong>{f.talle === 'Default Title' ? 'sin talle' : f.talle}</strong></td>
+            <td style={td}>{f.cantidad}</td>
+            <td style={td}>{f.stock}</td>
+          </tr>
+        ))}</tbody>
+      </table>
     </div>
   );
 }

@@ -353,3 +353,52 @@ describe('talle ya cargado antes de liberar la marca (5-dic-2026, gax)', () => {
     expect(html).not.toMatch(/aria-label="Cantidad talle XL"/);
   });
 });
+
+describe('marketplaces: talles en filas (11-dic-2026, gax: «como hicimos con iD»)', () => {
+  const famPlan = {
+    entregaId: 'E-1', locationId: 'gid://shopify/Location/5', posId: null, avisos: [], sucursal: 'FAMILYARG',
+    items: [
+      { codigo: 'BFRMCSI01', descripcion: 'REMERA IRON NEGRO', unidades: 7, firma: 'f1', estado: 'listo', motivo: '',
+        opciones: [{ clave: 'repo:1', etiqueta: 'Sumar', avisos: [], accion: {
+          tipo: 'reposicion', productoId: 'gid://shopify/Product/1', titulo: 'Remera Iron Negro', etiquetar: false,
+          lineas: [
+            { talle: 'XL', inventoryItemId: 'i4', actual: 0, suma: 1 },
+            { talle: 'S', inventoryItemId: 'i1', actual: 0, suma: 1 },
+            { talle: 'L', inventoryItemId: 'i3', actual: 1, suma: 2 },
+            { talle: 'M', inventoryItemId: 'i2', actual: null, suma: 2 },
+          ],
+        } }] },
+      { codigo: 'BFRMCSA10', descripcion: 'REMERA ARMOR COCOA', unidades: 3, firma: 'f2', estado: 'listo', motivo: '',
+        opciones: [{ clave: 'alta', etiqueta: 'Crear', avisos: [], accion: {
+          tipo: 'alta', titulo: 'Remera Armor Cocoa', productType: 'Remera', etiquetas: ['BFRMCSA10'], gramos: 300, precio: 39000, costo: 16575,
+          variantes: [{ talle: 'XXL', sku: 'BFRMCSA10.XXL', cantidad: 1 }, { talle: 'S', sku: 'BFRMCSA10.S', cantidad: 2 }],
+        } }] },
+    ],
+  } as unknown as PlanCarga;
+  const ver = (filas?: boolean) => renderToStaticMarkup(
+    <PanelCarga plan={famPlan} ocupado={false} onConfirmar={() => undefined} onCancelar={() => undefined} sucursal="FAMILYARG" explicacion="" tallesEnFilas={filas} />);
+
+  it('un talle por fila, ordenados, con cómo queda el stock', () => {
+    const html = ver(true);
+    expect(html).toMatch(/Stock en FAMILYARG/);
+    const iron = html.slice(html.indexOf('BFRMCSI01'), html.indexOf('BFRMCSA10'));
+    const orden = [...iron.matchAll(/<tr><td[^>]*><strong>([^<]+)<\/strong>/g)].map((m) => m[1]);
+    expect(orden).toEqual(['S', 'M', 'L', 'XL']);
+    expect(iron).toMatch(/0 → 1/);
+    expect(iron).toMatch(/alta con 2/);
+    expect(iron).toMatch(/1 → 3/);
+    expect(iron).toMatch(/Se suma en «Remera Iron Negro»\./);
+    expect(iron).not.toMatch(/Sumar en/);
+    const armor = html.slice(html.indexOf('BFRMCSA10'));
+    expect([...armor.matchAll(/<tr><td[^>]*><strong>([^<]+)<\/strong>/g)].map((m) => m[1])).toEqual(['S', 'XXL']);
+    expect(armor).toMatch(/nuevo con 2/);
+    expect(armor).not.toMatch(/S:2/);
+  });
+
+  it('sin la opción, como antes (una línea)', () => {
+    const html = ver();
+    expect(html).toMatch(/Sumar en «Remera Iron Negro»: XL 0→1/);
+    expect(html).toMatch(/XXL:1 S:2/);
+    expect(html).not.toMatch(/Stock en FAMILYARG/);
+  });
+});

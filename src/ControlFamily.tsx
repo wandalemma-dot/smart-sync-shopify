@@ -685,7 +685,7 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, cerrada, cerradaAMano
           <button style={{ ...botonChico, padding: '1px 7px' }} disabled={ocupado} onClick={() => onLiberar(codigo, c)}>🔓 Ya lo revisé: liberar</button>
         </div>)}
       </div>}
-      {plan && <PanelCarga plan={plan} ocupado={ocupado} onConfirmar={onConfirmar} onCancelar={onCancelarCarga} sucursal={cfg.m.sucursal}
+      {plan && <PanelCarga plan={plan} ocupado={ocupado} onConfirmar={onConfirmar} onCancelar={onCancelarCarga} sucursal={cfg.m.sucursal} tallesEnFilas
         explicacion={servant
           ? 'Los nuevos se crean activos y solo en Point of Sale, con SKU y código de barras como los lee el escáner (SV0200%41), el costo lista − 15% y la venta terminada en 990 con 49% de margen (la podés cambiar). La reposición se SUMA a lo que hay. Los precios de lo que ya existe no se tocan.'
           : cfg.reef
