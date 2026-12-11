@@ -29,7 +29,7 @@ import RegistroCargas from './RegistroCargas';
 import EnlacesRapidos from './EnlacesRapidos';
 import { Archivo, Copiar, Parte } from './EntregasPartes';
 import { NoEntraron, OrdenesQueSalen, PanelCarga } from './PanelCarga';
-import { accionesElegidas, avisoLiberar, ejecutarCargaFamily, restarYaSumado, ventasPasadasEntrega, textoVentasPasadas, type OrdenPasada, bloquearYaSumado, resumenCarga, textoCarga, type CargaFamily, type YaSumado, type TalleBloqueado, type EleccionesCarga, type ModoVenta, type NoEntroCarga, type PlanCarga, type ResultadoCarga } from './utils/cargaFamily';
+import { accionesElegidas, avisoLiberar, ejecutarCargaFamily, restarYaSumado, ventasPasadasEntrega, textoVentasPasadas, type OrdenPasada, leerEstadosVentasPasadas, estadoOrdenPasada, claveVentaPasada, type EstadoVentaPasada, bloquearYaSumado, resumenCarga, textoCarga, type CargaFamily, type YaSumado, type TalleBloqueado, type EleccionesCarga, type ModoVenta, type NoEntroCarga, type PlanCarga, type ResultadoCarga } from './utils/cargaFamily';
 import { ResultadosCarga } from './ResultadosCarga';
 import { AvisoMail as AvisoPrecio } from './AvisoMail';
 import { comentarioTrello, conCargasAnteriores, fechaIngreso, filaPlanilla, resultadosGuardados, textoAvisoAdmin } from './utils/avisoAdmin';
@@ -1772,24 +1772,60 @@ function textoShopify(e: { cargados: number; noLlego: string[]; total: number })
  * Ventas de iD que pasaron a Martínez con esta entrega (10-dic-2026, gax: «que cada pedido termine y deje el listado de
  * las ventas y que no se borre»). Sale de lo guardado en la base: queda aunque se recargue la página o se cierre la entrega.
  */
-export function VentasPasadas({ ordenes }: { ordenes: OrdenPasada[] }) {
+export function VentasPasadas({ ordenes, gql = shopifyGraphQL }: { ordenes: OrdenPasada[]; gql?: (q: string, v?: Record<string, unknown>) => Promise<unknown> }) {
   const [msg, setMsg] = useState('');
+  // 11-dic-2026, gax: a medida que se preparan en Shopify, las órdenes se ven tachadas en gris con «preparada».
+  const [estados, setEstados] = useState<Record<string, EstadoVentaPasada> | null>(null);
+  const [leyendo, setLeyendo] = useState(false);
+  const [errorLectura, setErrorLectura] = useState('');
+  const clave = ordenes.map((o) => o.orden).join(',');
+  const actualizar = useCallback(async () => {
+    setLeyendo(true);
+    try { setEstados(await leerEstadosVentasPasadas(ordenes, gql)); setErrorLectura(''); }
+    catch { setErrorLectura('No pude ver en Shopify cuáles ya se prepararon.'); }
+    finally { setLeyendo(false); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clave, gql]);
+  useEffect(() => {
+    void actualizar();
+    const t = setInterval(() => { void actualizar(); }, 120_000);
+    return () => clearInterval(t);
+  }, [actualizar]);
   const u = ordenes.reduce((s, o) => s + o.unidades, 0);
+  const deOrden = (o: OrdenPasada) => (estados ? estadoOrdenPasada(o, estados) : undefined);
+  const preparadas = estados ? ordenes.filter((o) => deOrden(o) === 'preparada').length : 0;
+  const canceladas = estados ? ordenes.filter((o) => deOrden(o) === 'cancelada').length : 0;
   async function copiar() {
-    try { await navigator.clipboard.writeText(textoVentasPasadas(ordenes, SUCURSAL_CARGA_ID)); setMsg('✔ Copiado.'); }
+    try { await navigator.clipboard.writeText(textoVentasPasadas(ordenes, SUCURSAL_CARGA_ID, estados ?? undefined)); setMsg('✔ Copiado.'); }
     catch { setMsg('No pude copiar: seleccioná el listado y copialo a mano.'); }
   }
+  const gris = { textDecoration: 'line-through', opacity: 0.45 } as const;
   return (
     <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 8, border: '1px solid rgba(167,139,250,0.5)', background: 'rgba(167,139,250,0.08)', fontSize: '0.86rem' }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
         <strong style={{ color: '#c4b5fd' }}>🔀 Ventas de iD pasadas a Martínez: {ordenes.length} {ordenes.length === 1 ? 'orden' : 'órdenes'}, {u} u.</strong>
+        {estados && <span style={{ opacity: 0.85 }}>✓ {preparadas} preparada{preparadas === 1 ? '' : 's'} · {ordenes.length - preparadas - canceladas} sin preparar{canceladas ? ` · ${canceladas} cancelada${canceladas === 1 ? '' : 's'}` : ''}</span>}
         <button style={{ ...botonChico, padding: '1px 8px' }} onClick={copiar}>📋 Copiar</button>
+        <button style={{ ...botonChico, padding: '1px 8px' }} disabled={leyendo} onClick={() => { void actualizar(); }}>{leyendo ? 'Leyendo…' : '🔄 Actualizar'}</button>
         {msg && <span style={{ opacity: 0.8 }}>{msg}</span>}
+        {errorLectura && <span style={{ color: '#fbbf24' }}>{errorLectura}</span>}
       </div>
-      {ordenes.map((o) => (
-        <div key={o.orden} style={{ marginTop: 4 }}>
-          <b>{o.orden}</b>: {o.articulos.map((a, i) => <span key={i}>{i > 0 ? ' · ' : ''}{a.codigo}{a.titulo ? ` ${a.titulo}` : ''} talle {a.talle} ×{a.cantidad}</span>)}
-        </div>))}
+      {ordenes.map((o) => {
+        const e = deOrden(o);
+        const cerrada = e === 'preparada' || e === 'cancelada';
+        return (
+          <div key={o.orden} style={{ marginTop: 4, display: 'flex', gap: 8, alignItems: 'baseline' }}>
+            <span style={cerrada ? gris : undefined}>
+              <b>{o.orden}</b>: {o.articulos.map((a, i) => {
+                const ea = estados?.[claveVentaPasada(o.orden, a.codigo, a.talle)];
+                const tachar = !cerrada && (ea === 'preparada' || ea === 'cancelada');
+                return <span key={i}>{i > 0 ? ' · ' : ''}<span style={tachar ? gris : undefined}>{a.codigo}{a.titulo ? ` ${a.titulo}` : ''} talle {a.talle} ×{a.cantidad}</span>{tachar && <span style={{ opacity: 0.6 }}> ({ea})</span>}</span>;
+              })}
+            </span>
+            {e === 'preparada' && <span style={{ color: '#9ca3af', whiteSpace: 'nowrap' }}>✓ preparada</span>}
+            {e === 'cancelada' && <span style={{ color: '#9ca3af', whiteSpace: 'nowrap' }}>✖ cancelada</span>}
+          </div>);
+      })}
     </div>
   );
 }

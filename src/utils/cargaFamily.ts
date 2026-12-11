@@ -185,11 +185,82 @@ export function ventasPasadasEntrega(entregaId: string, cargas: Record<string, C
   return [...porOrden.values()].sort((a, b) => num(a.orden) - num(b.orden) || a.orden.localeCompare(b.orden));
 }
 
-/** El listado como texto, para copiarlo. */
-export function textoVentasPasadas(ordenes: OrdenPasada[], sucursal: string): string {
+/** Cómo está hoy en Shopify un artículo de una venta pasada a Martínez (11-dic-2026, gax). */
+export type EstadoVentaPasada = 'preparada' | 'pendiente' | 'cancelada';
+
+/** Clave de un artículo del listado: orden, código y talle. */
+export const claveVentaPasada = (orden: string, codigo: string, talle: string) => `${orden}|${codigo.toUpperCase()}|${talle}`;
+
+/** Lo que devuelve Shopify de una orden, para saber si ya se preparó. */
+export interface OrdenShopifyVenta {
+  name: string;
+  cancelledAt?: string | null;
+  lineItems?: { nodes?: { variantTitle?: string | null; currentQuantity?: number | null; unfulfilledQuantity?: number | null; product?: { tags?: string[] | null } | null }[] } | null;
+}
+
+const normTalleVenta = (t: string | null | undefined) => {
+  const s = String(t ?? '').trim().toUpperCase().replace(',', '.');
+  return !s || s === 'DEFAULT TITLE' ? 'TU' : s;
+};
+const normCodigoVenta = (c: string) => c.trim().toUpperCase().replace(/O/g, '0');
+
+/**
+ * Estado de cada artículo del listado según las órdenes leídas de Shopify (solo lectura). El artículo es la línea de
+ * la orden con el código como etiqueta del producto y el mismo talle (sin las quitadas). Sin unidades por preparar =
+ * preparada; orden cancelada = cancelada. Lo que no se encuentra queda sin estado: no se adivina.
+ */
+export function estadosVentasPasadas(ordenes: OrdenPasada[], leidas: OrdenShopifyVenta[]): Record<string, EstadoVentaPasada> {
+  const porNombre = new Map(leidas.map((o) => [o.name, o]));
+  const out: Record<string, EstadoVentaPasada> = {};
+  for (const o of ordenes) {
+    const s = porNombre.get(o.orden);
+    if (!s) continue;
+    for (const a of o.articulos) {
+      const k = claveVentaPasada(o.orden, a.codigo, a.talle);
+      if (s.cancelledAt) { out[k] = 'cancelada'; continue; }
+      const cod = normCodigoVenta(a.codigo);
+      const lineas = (s.lineItems?.nodes ?? []).filter((l) => (l.currentQuantity ?? 1) > 0
+        && normTalleVenta(l.variantTitle) === normTalleVenta(a.talle)
+        && (l.product?.tags ?? []).some((t) => normCodigoVenta(t) === cod));
+      if (!lineas.length) continue;
+      out[k] = lineas.every((l) => (l.unfulfilledQuantity ?? 0) <= 0) ? 'preparada' : 'pendiente';
+    }
+  }
+  return out;
+}
+
+/** La orden entera, si todos sus artículos tienen el mismo estado conocido. */
+export function estadoOrdenPasada(o: OrdenPasada, estados: Record<string, EstadoVentaPasada>): EstadoVentaPasada | undefined {
+  const es = o.articulos.map((a) => estados[claveVentaPasada(o.orden, a.codigo, a.talle)]);
+  if (es.length && es.every((e) => e === 'cancelada')) return 'cancelada';
+  if (es.length && es.every((e) => e === 'preparada' || e === 'cancelada')) return 'preparada';
+  return es.some((e) => e === 'pendiente') ? 'pendiente' : undefined;
+}
+
+const LEER_ORDENES_VENTA = `query($q: String!) { orders(first: 10, query: $q) { nodes { name cancelledAt
+  lineItems(first: 50) { nodes { variantTitle currentQuantity unfulfilledQuantity product { tags } } } } } }`;
+
+/** Lee en Shopify (solo lectura) las órdenes del listado, de a 10. Un error corta: no se muestran estados a medias. */
+export async function leerEstadosVentasPasadas(ordenes: OrdenPasada[], gql: Gql): Promise<Record<string, EstadoVentaPasada>> {
+  const nombres = [...new Set(ordenes.map((o) => o.orden))].filter((n) => /^#?\d+$/.test(n));
+  const leidas: OrdenShopifyVenta[] = [];
+  for (let i = 0; i < nombres.length; i += 10) {
+    const q = nombres.slice(i, i + 10).map((n) => `name:${n.replace('#', '')}`).join(' OR ');
+    const d = await gql(LEER_ORDENES_VENTA, { q }) as { orders?: { nodes?: OrdenShopifyVenta[] } };
+    leidas.push(...(d?.orders?.nodes ?? []));
+  }
+  return estadosVentasPasadas(ordenes, leidas);
+}
+
+/** El listado como texto, para copiarlo. Con los estados leídos, marca las órdenes ya preparadas o canceladas. */
+export function textoVentasPasadas(ordenes: OrdenPasada[], sucursal: string, estados?: Record<string, EstadoVentaPasada>): string {
   const u = ordenes.reduce((s, o) => s + o.unidades, 0);
+  const marca = (o: OrdenPasada) => {
+    const e = estados ? estadoOrdenPasada(o, estados) : undefined;
+    return e === 'preparada' ? ' (preparada)' : e === 'cancelada' ? ' (cancelada)' : '';
+  };
   return [`Ventas de iD pasadas a ${sucursal}: ${ordenes.length} ${ordenes.length === 1 ? 'orden' : 'órdenes'}, ${u} u.`,
-    ...ordenes.map((o) => `${o.orden}: ${o.articulos.map((a) => `${a.codigo}${a.titulo ? ` ${a.titulo}` : ''} talle ${a.talle} ×${a.cantidad}`).join(' · ')}`)].join('\n');
+    ...ordenes.map((o) => `${o.orden}: ${o.articulos.map((a) => `${a.codigo}${a.titulo ? ` ${a.titulo}` : ''} talle ${a.talle} ×${a.cantidad}`).join(' · ')}${marca(o)}`)].join('\n');
 }
 
 /** Un talle que ya se cargó antes de liberar la marca: queda bloqueado (5-dic-2026, gax). */
