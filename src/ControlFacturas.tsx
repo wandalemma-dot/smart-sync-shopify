@@ -29,7 +29,7 @@ import RegistroCargas from './RegistroCargas';
 import EnlacesRapidos from './EnlacesRapidos';
 import { Archivo, Copiar, Parte } from './EntregasPartes';
 import { NoEntraron, OrdenesQueSalen, PanelCarga } from './PanelCarga';
-import { accionesElegidas, avisoLiberar, ejecutarCargaFamily, restarYaSumado, bloquearYaSumado, resumenCarga, textoCarga, type CargaFamily, type YaSumado, type TalleBloqueado, type EleccionesCarga, type ModoVenta, type NoEntroCarga, type PlanCarga, type ResultadoCarga } from './utils/cargaFamily';
+import { accionesElegidas, avisoLiberar, ejecutarCargaFamily, restarYaSumado, ventasPasadasEntrega, textoVentasPasadas, type OrdenPasada, bloquearYaSumado, resumenCarga, textoCarga, type CargaFamily, type YaSumado, type TalleBloqueado, type EleccionesCarga, type ModoVenta, type NoEntroCarga, type PlanCarga, type ResultadoCarga } from './utils/cargaFamily';
 import { ResultadosCarga } from './ResultadosCarga';
 import { AvisoMail as AvisoPrecio } from './AvisoMail';
 import { comentarioTrello, conCargasAnteriores, fechaIngreso, filaPlanilla, resultadosGuardados, textoAvisoAdmin } from './utils/avisoAdmin';
@@ -1301,6 +1301,7 @@ export default function ControlFacturas() {
       informe={informe?.prov === prov && informe.facturaId === r.factura.id ? informe : null} onRecargarBorrada={recargarBorrada}
       carga={cargaEnt ? {
         cargas: datos.cargas ?? {}, noLlego: datos.noLlego ?? {}, plan: planCarga?.entregaId === r.factura.id ? planCarga : null,
+        ...(prov === 'id' ? { ventas: ventasPasadasEntrega(r.factura.id, datos.cargas ?? {}, datos.yaSumado) } : {}),
         cerrada: esCerrada(r), cerrarIncompleta: prov === 'distrinando', onArchivar: (estado) => archivar(r, estado),
         onQuitar: (codigo, quitar) => quitarArticulo(r.factura.id, codigo, quitar),
         onArmar: () => armarCarga(r), onConfirmar: (e) => planCarga && confirmarCarga(r, planCarga, e),
@@ -1401,6 +1402,7 @@ export default function ControlFacturas() {
                 {tarjeta(r)}
               </div>
               : <FilaCerrada key={r.factura.id} r={r} naranja={prov === 'id' || prov === 'target'} enShopify={estadoCargaFactura(r, datos.cargas ?? {}, datos.noLlego)} manual={datos.archivo?.[r.factura.id]?.estado === 'cerrada'}
+                ventas={prov === 'id' ? ventasPasadasEntrega(r.factura.id, datos.cargas ?? {}, datos.yaSumado).length : 0}
                 ocupado={!!ocupado} onVer={() => setVerCerrada(r.factura.id)} onAbrir={() => archivar(r, 'abierta')} />)}
           </details>}
 
@@ -1519,6 +1521,8 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
   /** iD: carga en Shopify (Martínez). */
   carga?: {
     cargas: Record<string, CargaFamily>; plan: PlanCarga | null; onArmar: () => void; onConfirmar: (e: EleccionesCarga) => void;
+    /** iD: ventas que pasaron a Martínez con esta entrega (guardadas en la base). */
+    ventas?: OrdenPasada[];
     /** Lo que no llegó (guardado) y si la entrega está en el apartado de cerradas. */
     noLlego: Record<string, unknown>; cerrada: boolean; onArchivar: (estado: 'cerrada' | 'abierta') => void;
     /** Distrinando: se puede dar por cerrada aunque falte cargar (Kappa, Crocs y ropa se cargan a mano). */
@@ -1644,6 +1648,7 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
         No llegó (lo sacaste de la carga): {enShopify.noLlego.map((c) => <span key={c} style={{ marginRight: 8 }}>{c}{' '}
           <button style={{ ...botonChico, padding: '1px 7px' }} disabled={ocupado} onClick={() => carga.onQuitar(c, false)}>Llegó: volver a agregarlo</button></span>)}
       </div>}
+      {carga?.ventas && carga.ventas.length > 0 && <VentasPasadas ordenes={carga.ventas} />}
       {editando && (
         <div style={{ marginTop: 10, padding: 10, borderRadius: 8, background: 'rgba(0,0,0,0.2)' }}>
           <div style={{ fontSize: '0.82rem', opacity: 0.85, marginBottom: 6 }}>
@@ -1763,8 +1768,36 @@ function textoShopify(e: { cargados: number; noLlego: string[]; total: number })
 }
 
 /** Una entrega cerrada, en una línea (14-nov-2026, gax: «menos explicación… en un apartado en verde»). */
-function FilaCerrada({ r, enShopify, manual, ocupado, onVer, onAbrir, naranja }: {
+/**
+ * Ventas de iD que pasaron a Martínez con esta entrega (10-dic-2026, gax: «que cada pedido termine y deje el listado de
+ * las ventas y que no se borre»). Sale de lo guardado en la base: queda aunque se recargue la página o se cierre la entrega.
+ */
+export function VentasPasadas({ ordenes }: { ordenes: OrdenPasada[] }) {
+  const [msg, setMsg] = useState('');
+  const u = ordenes.reduce((s, o) => s + o.unidades, 0);
+  async function copiar() {
+    try { await navigator.clipboard.writeText(textoVentasPasadas(ordenes, SUCURSAL_CARGA_ID)); setMsg('✔ Copiado.'); }
+    catch { setMsg('No pude copiar: seleccioná el listado y copialo a mano.'); }
+  }
+  return (
+    <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 8, border: '1px solid rgba(167,139,250,0.5)', background: 'rgba(167,139,250,0.08)', fontSize: '0.86rem' }}>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <strong style={{ color: '#c4b5fd' }}>🔀 Ventas de iD pasadas a Martínez: {ordenes.length} {ordenes.length === 1 ? 'orden' : 'órdenes'}, {u} u.</strong>
+        <button style={{ ...botonChico, padding: '1px 8px' }} onClick={copiar}>📋 Copiar</button>
+        {msg && <span style={{ opacity: 0.8 }}>{msg}</span>}
+      </div>
+      {ordenes.map((o) => (
+        <div key={o.orden} style={{ marginTop: 4 }}>
+          <b>{o.orden}</b>: {o.articulos.map((a, i) => <span key={i}>{i > 0 ? ' · ' : ''}{a.codigo}{a.titulo ? ` ${a.titulo}` : ''} talle {a.talle} ×{a.cantidad}</span>)}
+        </div>))}
+    </div>
+  );
+}
+
+function FilaCerrada({ r, enShopify, manual, ocupado, onVer, onAbrir, naranja, ventas = 0 }: {
   r: ResultadoFactura; enShopify: { cargados: number; noLlego: string[]; total: number; completa: boolean }; manual: boolean; ocupado: boolean; naranja?: boolean;
+  /** iD: ventas que pasaron a Martínez con esta entrega. */
+  ventas?: number;
   onVer: () => void; onAbrir: () => void;
 }) {
   const f = r.factura;
@@ -1774,6 +1807,7 @@ function FilaCerrada({ r, enShopify, manual, ocupado, onVer, onAbrir, naranja }:
       <strong style={{ color: '#34d399' }}>✅ Factura {f.numero}</strong>
       <span style={{ opacity: 0.8 }}>{fechaAr(f.fecha)} · {r.unidades} u. · {fmt(f.total)}</span>
       <span style={{ opacity: 0.8 }}>Shopify: {textoShopify(enShopify)}{manual && !enShopify.completa ? ' · cerrada a mano' : ''}</span>
+      {ventas > 0 && <span style={{ color: '#c4b5fd' }} title="«Ver» muestra el listado">🔀 {ventas} venta{ventas === 1 ? '' : 's'} pasada{ventas === 1 ? '' : 's'} a Martínez</span>}
       {r.semaforo !== 'ok' && <span style={{ color: s.color, opacity: 0.85 }} title={r.motivos.join('\n')}>{s.icono} {s.texto}</span>}
       <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
         <button style={botonChico} onClick={onVer}>Ver</button>

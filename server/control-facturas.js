@@ -618,12 +618,19 @@ export async function aplicar(kv, body) {
       const previa = json(actual);
       if (!previa) throw new Error('No encontré la marca de esa carga.');
       const hora = new Date().toISOString();
-      const marca = { ...previa, estado: body.estado, fecha: hora, detalle: { ...(previa.detalle || {}), ...limpiarDetalleCarga(body.detalle) } };
+      const limpio = limpiarDetalleCarga(body.detalle);
+      const marca = { ...previa, estado: body.estado, fecha: hora, detalle: { ...(previa.detalle || {}), ...limpio } };
+      // Ventas de iD pasadas a Martínez (10-dic-2026, gax: «que deje el listado de las ventas y que no se borre»):
+      // se SUMAN a las que ya tenía la marca, nunca la reemplazan.
+      if (limpio.pasadas) marca.detalle.pasadas = [...(previa.detalle?.pasadas || []), ...limpio.pasadas].slice(-50);
       // Lo sumado antes de liberar la marca vuelve a la marca nueva: así queda anotado TODO lo que se sumó de ese
       // artículo (para el mail y para un próximo «liberar») y deja de restarse al armar la carga.
       const antes = json(ya);
       if (antes && Array.isArray(antes.talles) && antes.talles.length) {
         marca.detalle = { ...marca.detalle, talles: sumarTalles(marca.detalle.talles || [], antes.talles), unidades: num(marca.detalle.unidades || 0) + antes.talles.reduce((s, t) => s + num(t.cantidad || 0), 0) };
+      }
+      if (antes && Array.isArray(antes.pasadas) && antes.pasadas.length) {
+        marca.detalle = { ...marca.detalle, pasadas: [...limpiarDetalleCarga({ pasadas: antes.pasadas }).pasadas, ...(marca.detalle.pasadas || [])].slice(-50) };
       }
       // Al registro va una sola vez: cuando la carga termina (de «en curso» a su resultado).
       const nueva = previa.estado === 'en curso' && !previa.registrado;
@@ -653,11 +660,14 @@ export async function aplicar(kv, body) {
       // sumó otra vez). Lo que la marca dice que ya se sumó queda guardado: al volver a armar la carga, esos talles
       // empiezan restados (la persona puede escribirlos a mano si en Shopify no quedaron).
       const yaTalles = (previa?.detalle?.talles || []).filter((t) => num(t?.cantidad || 0) > 0);
-      if (previa && previa.estado !== 'en curso' && yaTalles.length) {
+      // Las ventas de iD ya pasadas a Martínez también quedan guardadas (10-dic-2026): el listado no se pierde al liberar.
+      const yaPasadas = previa?.detalle?.pasadas || [];
+      if (previa && (yaPasadas.length || (previa.estado !== 'en curso' && yaTalles.length))) {
         const [ya] = await kv([['HGET', clave(prov, 'yasumado'), campo]]);
         const antes = json(ya);
-        const juntos = sumarTalles(antes?.talles || [], yaTalles);
-        cmds.push(['HSET', clave(prov, 'yasumado'), campo, JSON.stringify({ fecha: txt(previa.fecha, 40), estado: previa.estado, talles: talles(juntos) })]);
+        const juntos = previa.estado !== 'en curso' ? sumarTalles(antes?.talles || [], yaTalles) : (antes?.talles || []);
+        const pasadas = limpiarDetalleCarga({ pasadas: [...(antes?.pasadas || []), ...yaPasadas].slice(-50) }).pasadas;
+        cmds.push(['HSET', clave(prov, 'yasumado'), campo, JSON.stringify({ fecha: txt(previa.fecha, 40), estado: previa.estado, talles: talles(juntos), ...(pasadas.length ? { pasadas } : {}) })]);
       }
       if (previa) {
         const ev = eventoRegistro({ tipo: 'liberada', prov, campo, marca: previa, entrega, remito, hora: new Date().toISOString(), estado: previa.estado });
