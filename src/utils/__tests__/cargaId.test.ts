@@ -200,7 +200,8 @@ describe('iD: vista previa de la carga', () => {
       // 21-nov-2026: con el producto en Shopify, se escriben los talles en la vista previa.
       [fila(null), estado(), /escribí arriba cuántas unidades llegaron de cada talle/],
       [fila([{ talle: 'S', cantidad: 0, retirado: 2 }], { retirado: 2 }), estado(), /salió para órdenes/],
-      [fila([{ talle: 'XXL', cantidad: 2 }]), estado(), /no existe el talle XXL/],
+      // Ya tiene el 2XL (el mismo talle escrito de otra forma): no se crea otro, se elige a mano.
+      [fila([{ talle: 'XXL', cantidad: 2 }]), estado(remera([variante('S', 0), variante('M', 0), variante('L', 2), variante('2XL', 0)])), /no existe el talle XXL/],
       [fila([{ talle: 'S', cantidad: 2 }]), estado({ ...remera(), vendor: 'Vans' }), /no de Converse ni Le Coq/],
     ];
     for (const [f, e, motivo] of casos) {
@@ -1185,8 +1186,8 @@ describe('iD: talles de calzado que no existen se crean solos (10-dic-2026, gax,
   it('sin etiqueta de tabla, ropa, medias o sin precio de lista: no se crea nada', () => {
     // Sin etiqueta: hay que elegir la tabla (y la que manda al 36 no se puede elegir).
     expect(planCargaId(llega([{ talle: '4.5', cantidad: 1 }]), est(omni(['a13468c'])), {}).items[0].estado).toBe('bloqueado');
-    // Ropa con letras: sigue pidiendo elegir el talle.
-    expect(planCargaId(resultado([fila([{ talle: 'XXL', cantidad: 2 }])]), estado(), {}).items[0].motivo).toMatch(/no existe el talle XXL/);
+    // Ropa con letras cuyo producto ya tiene el mismo talle escrito de otra forma (2XL): sigue pidiendo elegir el talle.
+    expect(planCargaId(resultado([fila([{ talle: 'XXL', cantidad: 2 }])]), estado(remera([variante('S', 0), variante('M', 0), variante('L', 2), variante('2XL', 0)])), {}).items[0].motivo).toMatch(/no existe el talle XXL/);
     // Medias Le Coq con talles 1 y 2: la foto leyó «12», no se crea.
     const medias: ProductoId = { id: 'gid://shopify/Product/20', titulo: 'Medias Le Coq Sportif Tripack', vendor: 'Le Coq Sportif', estado: 'ACTIVE', etiquetas: ['LAN0122018P'], variantes: [variante('1', 0), variante('2', 0)] };
     expect(planCargaId(resultado([fila([{ talle: '12', cantidad: 1 }], { codigo: 'LAN0122018P', descripcion: 'TRIPACK SOCKS' })], [renglon(30000, 'LAN0122018P')]), estado(medias, 'LAN0122018P'), {}).items[0].estado).toBe('bloqueado');
@@ -1226,5 +1227,38 @@ describe('iD: talles de calzado que no existen se crean solos (10-dic-2026, gax,
     expect(crear.variants[0].inventoryItem).toMatchObject({ sku: 'A13468C-36', cost: '63000.00' });
     expect(crear.variants[0].price).toBe(String(a.ajuste!.ok ? precio : 159900));
     expect(crear.variants[0].inventoryQuantities).toEqual([{ locationId: LOC, availableQuantity: 1 }, { locationId: 'gid://shopify/Location/ID', availableQuantity: 0 }]);
+  });
+});
+
+describe('iD: talles de letras que no existen se crean solos (12-dic-2026, gax, CTN0124016)', () => {
+  // Caso real: Remera Converse Nova Tee Gender Free Negro con XS, S, XXL, L y XL; llegó una M.
+  const nova = (): ProductoId => ({
+    id: 'gid://shopify/Product/40', titulo: 'Remera Converse Nova Tee Gender Free Negro', vendor: 'Converse', estado: 'ACTIVE', etiquetas: ['CTN0124016'],
+    variantes: ['XS', 'S', 'XXL', 'L', 'XL'].map((t) => variante(t, 0, { sku: `CTN0124016-${t}`, precio: 59900, costo: 23053.47 })),
+  });
+  const llega = (talles: FilaChecklist['talles']) =>
+    resultado([fila(talles, { codigo: 'CTN0124016', descripcion: 'NOVA TEE BLACK' })], [{ ...renglon(25614.97, 'CTN0124016'), descripcion: 'NOVA TEE BLACK' }]);
+  const est = (p = nova()) => ({ ...estado(p, 'CTN0124016'), idLocationId: 'gid://shopify/Location/ID' });
+
+  it('la M se crea con SKU código-M; la S suma', () => {
+    const [it] = planCargaId(llega([{ talle: 'S', cantidad: 1 }, { talle: 'M', cantidad: 1 }]), est(), {}).items;
+    expect(it.estado).toBe('listo');
+    expect(it.talles?.map((t) => [t.talle, t.destino, !!t.nuevo])).toEqual([['S', 'S', false], ['M', 'M', true]]);
+    const a = it.opciones[0].accion;
+    if (a?.tipo !== 'reposicion') throw new Error('esperaba reposición');
+    expect(a.lineas.map((l) => [l.talle, l.suma])).toEqual([['S', 1]]);
+    expect(a.crear).toEqual([{ talle: 'M', sku: 'CTN0124016-M', suma: 1 }]);
+    expect(a.ceroEn).toEqual(['gid://shopify/Location/ID']);
+  });
+
+  it('2XL con XXL en el producto, talle único o producto con números: no se crea', () => {
+    // El 2XL es el XXL que ya tiene: no se duplica.
+    expect(planCargaId(llega([{ talle: '2XL', cantidad: 1 }]), est(), {}).items[0].estado).toBe('bloqueado');
+    // Producto con talles numéricos (pantalón) y llega una letra.
+    const pantalon: ProductoId = { ...nova(), variantes: ['28', '30', '32'].map((t) => variante(t, 0)) };
+    expect(planCargaId(llega([{ talle: 'M', cantidad: 1 }]), est(pantalon), {}).items[0].estado).toBe('bloqueado');
+    // Producto sin talles (Default Title) y llega una letra.
+    const unico: ProductoId = { ...nova(), variantes: [variante('Default Title', 0)] };
+    expect(planCargaId(llega([{ talle: 'M', cantidad: 1 }]), est(unico), {}).items[0].estado).toBe('bloqueado');
   });
 });

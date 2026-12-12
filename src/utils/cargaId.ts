@@ -389,11 +389,24 @@ function tallesShopify(p: ProductoId): string[] {
  * TALLE (no la elegida ni el maestro) y Le Coq calzado (−1, `esCalzadoLeCoq`). Ropa, medias, letras y talle único no:
  * siguen eligiéndose a mano (19-nov-2026, medias con talles 1 y 2 y la foto leyó «12»). El producto tiene que tener
  * solo talles numéricos.
+ *
+ * Ropa con talles de letras (12-dic-2026, gax, CTN0124016 llegó en M y el producto tenía XS, S, L, XL y XXL: «se tiene
+ * que crear solo»): también se crea, sin conversión, si el talle que llegó y TODOS los del producto son letras comunes
+ * (XXS a 4XL). Si el producto ya tiene el mismo talle escrito de otra forma (XXL y 2XL, XXXL y 3XL) no se crea: se
+ * elige a mano, para no duplicarlo. Medias (1, 2), talle único y mezclas siguen a mano.
  */
+const LETRAS: Readonly<Record<string, string>> = {
+  XXS: 'XXS', XS: 'XS', S: 'S', M: 'M', L: 'L', XL: 'XL', XXL: 'XXL', '2XL': 'XXL', XXXL: 'XXXL', '3XL': 'XXXL', XXXXL: 'XXXXL', '4XL': 'XXXXL',
+};
+const letra = (t: string): string | undefined => LETRAS[String(t ?? '').trim().toUpperCase()];
 function talleCreable(marca: Marca, talleProv: string, talle: string, p: ProductoId, nombreProveedor: string): boolean {
+  const ts = tallesShopify(p);
+  const l = letra(talle);
+  if (l && letra(talleProv) === l) {
+    return ts.length > 0 && ts.every((x) => letra(x)) && !ts.some((x) => letra(x) === l);
+  }
   const prov = normTalleProv(talleProv);
   if (!esNumero(prov) || !esNumero(String(talle).trim())) return false;
-  const ts = tallesShopify(p);
   if (!ts.length || !ts.every((x) => esNumero(String(x).trim()))) return false;
   if (marca === 'converse') return !!tablaDeEtiqueta(p.etiquetas);
   return esCalzadoLeCoq(nombreProveedor, numeroProveedor('lecoq', prov));
