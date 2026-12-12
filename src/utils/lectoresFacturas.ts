@@ -1,7 +1,7 @@
 // ============================================================================
 // LECTORES para el control de facturas contra pedidos (10-nov-2026).
 // - Pedido: Excel del proveedor, una fila por SKU (modelo + talle), columnas por
-//   ENCABEZADO: SKU, Modelo color, Descripción, UDM, Mayorista, Descuento, Pedido.
+//   ENCABEZADO: SKU, Modelo color, Descripción, UDM, Mayorista (o Mayorista Unitario), Descuento, Pedido.
 //   «Pack de 12 Unidades»: el precio es por pack y Pedido cuenta packs; se pasa a
 //   pares (pedido × 12, precio / 12), que es como factura el proveedor.
 // - Factura: PDF de DISTRINANDO (Reebok / Kappa). Se leen las posiciones del
@@ -60,10 +60,13 @@ export function leerPedidoExcel(filas: unknown[][], id: string, nombre: string, 
   const cMod = col('modelo color', 'modelo-color');
   const cDesc = enc.findIndex((h) => h.startsWith('descripcion'));
   const cUdm = col('udm');
-  const cMay = col('mayorista');
+  // 12-dic-2026 (gax, «Stock Reebok 04-12 - PEDIDO»): la lista nueva no trae «Mayorista» sino «Mayorista unit. + PP» y
+  // «Mayorista Unitario». Se usa «Mayorista Unitario» (la misma regla que Reebok Inmediato en Sincronización; nunca
+  // «+ PP»). Las listas viejas siguen con «Mayorista».
+  const cMay = col('mayorista unitario') >= 0 ? col('mayorista unitario') : col('mayorista');
   const cDto = col('descuento');
   const cPed = col('pedido');
-  if (cMay < 0) throw new Error(`${nombre}: falta la columna «Mayorista» (precio de lista).`);
+  if (cMay < 0) throw new Error(`${nombre}: falta la columna «Mayorista» o «Mayorista Unitario» (precio de lista).`);
   const lineas: LineaPedido[] = [];
   for (let i = iEnc + 1; i < filas.length; i++) {
     const f = filas[i] || [];

@@ -175,6 +175,18 @@ describe('control de facturas contra pedidos', () => {
     expect(pedido.lineas[1].cantidad).toBe(36);
     expect(pedido.lineas[1].precioLista).toBeCloseTo(82644.095, 3);
   });
+
+  it('pedido Excel con «Mayorista Unitario» (lista Reebok del 04-12, 12-dic-2026): usa esa columna, no «+ PP»', () => {
+    const filas = [
+      [null, null, null, '2026 - DICIEMBRE', null, 'DISPONIBLE', 'TOTAL PARES', null, null, null, 'Pedido'],
+      ['Imagen', 'SKU', 'Modelo Color', 'Descripción del artículo', 'UDM', 'DISPONIBLE', 'TOTAL PARES', 'Mayorista unit. + PP', 'Mayorista Unitario', 'Público', 'Pedido', 'Valorizado', 'Descuento', 'Mayorista con descuento'],
+      [null, 'RBK1100033511-11', 'RBK1100033511', 'IE6693 - NANO X3 - COLD GREY 2/FTWR WHITE UK 10', 'Pares', 53, 53, 70000, 63982.4, 119999, 12, 537452.16, 30, 44787.68],
+    ];
+    const r = leerPedidoAuto(filas, 'p', 'pedido', '2026-12-04');
+    expect(r.proveedor).toBe('distrinando');
+    expect(r.pedido.lineas).toHaveLength(1);
+    expect(r.pedido.lineas[0]).toMatchObject({ codigo: 'RBK1100033511', cantidad: 12, precioLista: 63982.4, descuento: 30 });
+  });
 });
 
 describe('pedido de iD (talles en columnas)', () => {
