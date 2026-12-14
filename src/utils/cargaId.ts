@@ -921,10 +921,10 @@ export function estadoCargaFactura(r: ResultadoFactura, cargas: Record<string, C
  * Columna «Cargado» del detalle de la factura (14-dic-2026, gax: «acá para mí debería decir cargado»): lo que la app
  * sumó en Shopify de cada código de esta entrega, o «no llegó» si se sacó de la carga.
  */
-export function cargadoDe(facturaId: string, codigo: string, cargas: Record<string, CargaFamily>, noLlego: Record<string, unknown> = {}): { texto: string; tipo: 'cargado' | 'parcial' | 'nollego' | 'duda' | 'sin' } {
+export function cargadoDe(facturaId: string, codigo: string, cargas: Record<string, CargaFamily>, noLlego: Record<string, unknown> = {}, remito?: number | null, iD = false): { texto: string; tipo: 'cargado' | 'parcial' | 'nollego' | 'duda' | 'sin' } {
   const c = cargas[`${facturaId}|${codigo}`];
-  const unidades = (x: CargaFamily) => x.detalle?.unidades ?? (x.detalle?.talles ?? []).reduce((s, t) => s + (Number(t.cantidad) || 0), 0);
-  const falta = c?.detalle?.faltan?.unidades ?? 0;
+  const unidades = unidadesCargadas;
+  const falta = (c?.detalle?.faltan?.unidades ?? 0) || faltaContraRemito(c, remito, codigo, iD);
   if (c?.estado === 'cargada') return falta > 0 ? { texto: `${unidades(c)} (no llegó ${falta})`, tipo: 'parcial' } : { texto: String(unidades(c)), tipo: 'cargado' };
   if (noLlego[`${facturaId}|${codigo}`]) return { texto: 'no llegó', tipo: 'nollego' };
   if (c?.estado === 'parcial') return { texto: `${unidades(c)} (parcial)`, tipo: 'parcial' };
@@ -933,12 +933,53 @@ export function cargadoDe(facturaId: string, codigo: string, cargas: Record<stri
   return { texto: 'sin cargar', tipo: 'sin' };
 }
 
-/** Artículos de la entrega cargados con menos de lo que dice el remito (14-dic-2026): para `conNoLlego`. */
-export function faltantesCarga(facturaId: string, cargas: Record<string, CargaFamily>): { codigo: string; faltan: NonNullable<NonNullable<CargaFamily['detalle']>['faltan']> }[] {
+/**
+ * Desde cuándo las cargas de iD ya no separan solas lo vendido en iD (10-dic-2026, la venta pasa a Martínez y se
+ * suma): antes, cargar menos que el remito podía ser una venta separada, no mercadería que no llegó.
+ */
+const ID_SIN_SEPARAR = '2026-12-10T18:18:00Z';
+
+/** Unidades que quedaron cargadas en una marca (las guardadas o la suma de sus talles). */
+const unidadesCargadas = (x: CargaFamily) => x.detalle?.unidades ?? (x.detalle?.talles ?? []).reduce((s, t) => s + (Number(t.cantidad) || 0), 0);
+
+/**
+ * Cuánto se cargó de menos contra el remito en una carga terminada que no anotó qué faltó (14-dic-2026, gax: «si no
+ * se carga lo mismo que dice el remito, quiere decir que entró menos mercadería de la que está remitida y
+ * facturada… para todos»). Sirve para las cargas hechas antes de que la carga lo anotara (Distrinando 0039-00283913:
+ * BB 4000 II Mid, remito 18, cargados 8); las nuevas lo anotan ellas (`controlada`). `remito` = unidades del remito ya sin las marcas «-1». 0 = no falta o no
+ * se puede saber: iD con packs (el remito cuenta packs) o cargas de antes del 10-dic (separaban lo vendido en iD).
+ */
+export function faltaContraRemito(c: CargaFamily | undefined, remito: number | null | undefined, codigo: string, iD = false): number {
+  if (!c || c.estado !== 'cargada' || !c.detalle || c.detalle.controlada || (c.detalle.faltan?.unidades ?? 0) > 0) return 0;
+  if (!(remito && remito > 0)) return 0;
+  if (iD && (packConocidoId(codigo) || pareceCodigoPackId(codigo) || unidadesPorPackId(c.detalle.titulo ?? '') > 1 || !(c.fecha >= ID_SIN_SEPARAR))) return 0;
+  const cargadas = unidadesCargadas(c);
+  return cargadas < remito ? remito - cargadas : 0;
+}
+
+/** Unidades del remito por código, sin las marcas «-1» (para comparar con lo cargado). */
+export function remitoPorCodigo(r: Pick<ResultadoFactura, 'renglones' | 'retirados'>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const x of r.renglones) if (x.remito !== null && !out.has(x.codigo)) out.set(x.codigo, x.remito);
+  for (const t of r.retirados) if (out.has(t.codigo)) out.set(t.codigo, Math.max(0, out.get(t.codigo)! - t.cantidad));
+  return out;
+}
+
+/**
+ * Artículos de la entrega cargados con menos de lo que dice el remito (14-dic-2026): para `conNoLlego`. Lo anotado
+ * en la carga y, si la carga no lo anotó y se pasa `r`, lo cargado contra el remito (`faltaContraRemito`).
+ */
+export function faltantesCarga(facturaId: string, cargas: Record<string, CargaFamily>, r?: Pick<ResultadoFactura, 'renglones' | 'retirados'>, iD = false): { codigo: string; faltan: NonNullable<NonNullable<CargaFamily['detalle']>['faltan']> }[] {
   const pre = `${facturaId}|`;
-  return Object.entries(cargas)
+  const out = Object.entries(cargas)
     .filter(([k, c]) => k.startsWith(pre) && c.estado !== 'en curso' && (c.detalle?.faltan?.unidades ?? 0) > 0)
     .map(([k, c]) => ({ codigo: k.slice(pre.length), faltan: c.detalle!.faltan! }));
+  if (!r) return out;
+  for (const [codigo, remito] of remitoPorCodigo(r)) {
+    const n = faltaContraRemito(cargas[pre + codigo], remito, codigo, iD);
+    if (n > 0) out.push({ codigo, faltan: { talles: [], unidades: n } });
+  }
+  return out;
 }
 
 /** Códigos de la entrega sacados de la carga («no llegó») y no cargados: para `conNoLlego`. */

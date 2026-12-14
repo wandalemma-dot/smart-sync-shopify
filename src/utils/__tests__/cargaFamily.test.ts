@@ -1,6 +1,6 @@
 // Carga de las entregas de Family en Shopify (11-nov-2026, pedido de gax). Shopify SIMULADO: ninguna escritura real.
 import { describe, it, expect, vi } from 'vitest';
-import { avisoLiberar, restarYaSumado, bloquearYaSumado,
+import { avisoLiberar, restarYaSumado, bloquearYaSumado, faltaDeItem,
   candidatosPorNombre, cargasDeEntrega, costoFamily, esBrandCo, estadoShopifyEntrega, firmaCarga, leerEstadoCarga,
   noSeEjecuto, planCargaFamily, talleAlta, tituloFamily, type CargaFamily, type DepsCarga, type EstadoCarga, type PlanCarga, type ProductoCarga,
 } from '../cargaFamily';
@@ -97,6 +97,27 @@ describe('Family: vista previa de la carga', () => {
     expect(a.tipo === 'reposicion' && a.lineas.map((l) => [l.talle, l.actual, l.suma])).toEqual([['S', 1, 2], ['M', 0, 4], ['L', 3, 4], ['XL', null, 6], ['XXL', 2, 4]]);
     expect(it.opciones[0].avisos.join(' ')).toMatch(/Talle XL: no está dado de alta en FAMILYARG; se da de alta con 6/);
     expect(it.opciones[0].avisos.join(' ')).toMatch(/precio de Shopify NO se cambia/);
+  });
+
+  it('cantidades escritas a mano (14-dic-2026, gax: «para todos»): se carga lo escrito y lo de menos queda para el mail', () => {
+    const e = entrega();
+    const r = resultado(e);
+    const p = producto('gid://shopify/Product/1', 'Bermuda Short Familyarg Spectrum Negro', { S: 1, M: 0, L: 3, XL: 0, XXL: 2 });
+    const est = estadoVacio({ porCodigo: { SHBSPEC: [p.id], GSKPT23: [] }, productos: { [p.id]: p } });
+    const sin = planCargaFamily(r, est, {});
+    expect(sin.items[0].talles?.map((t) => [t.talle, t.original, t.cantidad])).toEqual([['S', 2, 2], ['M', 4, 4], ['L', 4, 4], ['XL', 6, 6], ['2XL', 4, 4]]);
+    expect(faltaDeItem(sin.items[0])).toBeNull();
+    const plan = planCargaFamily(r, est, {}, undefined, { SHBSPEC: { XL: 5, S: 0 } });
+    const it = plan.items[0];
+    expect(it.firma).toBe(sin.items[0].firma);
+    expect(it.unidades).toBe(17);
+    const a = it.opciones[0].accion!;
+    expect(a.tipo === 'reposicion' && a.lineas.map((l) => [l.talle, l.suma])).toEqual([['M', 4], ['L', 4], ['XL', 5], ['XXL', 4]]);
+    expect(faltaDeItem(it)).toEqual({ talles: [{ talle: 'S', cantidad: 2 }, { talle: 'XL', cantidad: 1 }], unidades: 3 });
+    // Todo en 0: no se carga, pero el casillero queda para corregirlo.
+    const cero = planCargaFamily(r, est, {}, undefined, { SHBSPEC: { S: 0, M: 0, L: 0, XL: 0, '2XL': 0 } }).items[0];
+    expect(cero.estado).toBe('bloqueado');
+    expect(cero.talles?.length).toBe(5);
   });
 
   it('bloquea si en Shopify falta un talle, si los talles no suman el TOTAL o si ya se cargó (en esta o en otra entrega)', () => {

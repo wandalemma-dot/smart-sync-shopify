@@ -1,6 +1,6 @@
 // Aviso de carga a administración y comentario en Trello (16-nov-2026, gax).
 import { describe, expect, it } from 'vitest';
-import { comentarioTrello, conCargasAnteriores, conLoCargado, diaArgentina, fechaCorta, fechaIngreso, filaPlanilla, filaPlanillaFamily, observacionesPlanilla, proveedorPlanilla, resultadosGuardados, textoAvisoAdmin, textoAvisoAdminFamily } from '../avisoAdmin';
+import { comentarioTrello, conCargasAnteriores, conLoCargado, diaArgentina, fechaCorta, fechaIngreso, filaPlanilla, filaPlanillaFamily, noLlegoFamily, observacionesPlanilla, proveedorPlanilla, resultadosGuardados, textoAvisoAdmin, textoAvisoAdminFamily } from '../avisoAdmin';
 import type { CargaFamily } from '../cargaFamily';
 import type { ResultadoCarga } from '../cargaFamily';
 import type { ResultadoFactura } from '../controlFacturas';
@@ -246,5 +246,51 @@ describe('Mail a administración de los marketplaces (4-dic-2026, gax: «tiene q
     expect(m.asunto).toBe('Ingreso Ullua - Factura 0002-00000456 (con observaciones)');
     expect(m.cuerpo).toMatch(/la factura 0002-00000456 \(remito 0001-00000999\) por \$ ?121\.000/);
     expect(m.cuerpo).toMatch(/Observaciones del control:\n• ⚠️ El costo de Shopify/);
+  });
+});
+
+describe('Entró menos mercadería que el remito, en todos los proveedores (14-dic-2026, gax: «PARA TODOSSS»)', () => {
+  const rf = {
+    entrega: { id: 'E9', fecha: '2026-12-10', origen: 'foto', documento: { tipo: 'remito', numero: '0001-00000777', remito: '0001-00000777', total: 0 },
+      renglones: [
+        { codigo: 'TH1', descripcion: 'Remera Thrasher', precioMayor: 0, precioPublico: 0, cantidad: 8, talles: [{ talle: 'S', cantidad: 1 }, { talle: 'M', cantidad: 2 }, { talle: 'L', cantidad: 3 }, { talle: 'XL', cantidad: 2 }] },
+        { codigo: 'SV0200', descripcion: 'Bones Black', precioMayor: 0, precioPublico: 0, cantidad: 9, cantidadRemito: 10, talles: [{ talle: '40', cantidad: 9 }] },
+        { codigo: 'OK1', descripcion: 'Gorra', precioMayor: 0, precioPublico: 0, cantidad: 2, talles: [] },
+      ] },
+    remito: null, filas: [], extrasRemito: [], semaforo: 'ok', motivos: [], unidades: 19, nuevos: 0, reposiciones: 3,
+  } as unknown as import('../controlFamily').ResultadoFamily;
+  const res: ResultadoCarga[] = [
+    { codigo: 'TH1', estado: 'cargada', mensaje: '', detalle: { sumados: [{ talle: 'S', antes: 0, suma: 1 }, { talle: 'M', antes: 0, suma: 2 }, { talle: 'L', antes: 0, suma: 3 }, { talle: 'XL', antes: 0, suma: 1 }], costos: [], pasadas: [], notas: [] },
+      faltan: { talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 } },
+    { codigo: 'SV0200', estado: 'cargada', mensaje: '', detalle: { sumados: [{ talle: '40', antes: 0, suma: 9 }], costos: [], pasadas: [], notas: [] } },
+    { codigo: 'OK1', estado: 'cargada', mensaje: '', detalle: { sumados: [{ talle: '', antes: 0, suma: 2 }], costos: [], pasadas: [], notas: [] } },
+  ];
+  it('marketplaces: lo escrito de menos en la carga y, en Servant, el remito contra los talles', () => {
+    expect(noLlegoFamily(rf, res)).toEqual([
+      { codigo: 'TH1', descripcion: 'Remera Thrasher', unidades: 1, talles: 'XL ×1' },
+      { codigo: 'SV0200', descripcion: 'Bones Black', unidades: 1, talles: '' },
+    ]);
+    const m = textoAvisoAdminFamily({ r: rf, resultados: res, nombre: 'Ullua', sucursal: 'ULLUA', hoy: '2026-12-14' });
+    expect(m.asunto).toBe('Ingreso Ullua - Remito 0001-00000777 (con observaciones)');
+    expect(m.cuerpo).toMatch(/Entró menos mercadería de la que dice el remito:\n• TH1 Remera Thrasher: no llegaron 1 u\. \(XL ×1\)\.\n• SV0200 Bones Black: no llegaron 1 u\.\./);
+    expect(m.cuerpo).not.toMatch(/Coincide con lo que llegó: OK/);
+    const fila = filaPlanillaFamily({ fecha: '2026-12-10', remito: '0001-00000777', hoy: '2026-12-14', proveedor: 'ULLUA', noLlego: noLlegoFamily(rf, res) });
+    expect(fila.ok).toBe(false);
+    expect(fila.observaciones).toBe('APP - No llegó: TH1 XL ×1 (1 u.), SV0200 (1 u.)');
+    expect(filaPlanillaFamily({ fecha: '2026-12-10', remito: 'R', factura: 'F', hoy: '2026-12-14', noLlego: noLlegoFamily(rf, res) }).factura).toBe('FAC. - F');
+    // Sin nada de menos, sigue OK; lo que no se cargó (error) no cuenta.
+    expect(noLlegoFamily(rf, [res[2], { ...res[0], estado: 'error' }])).toEqual([]);
+    expect(filaPlanillaFamily({ fecha: '2026-12-10', remito: 'R', hoy: '2026-12-14', noLlego: [] }).observaciones).toBe('APP - ok');
+  });
+  it('resultadosGuardados trae lo que no llegó de la marca guardada', () => {
+    const cargas = { 'E9|TH1': { estado: 'cargada', fecha: 'x', firma: 'f', detalle: { talles: [{ talle: 'S', cantidad: 1 }], faltan: { talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 } } } } as Record<string, CargaFamily>;
+    expect(resultadosGuardados('E9', cargas)[0].faltan).toEqual({ talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 });
+  });
+  it('iD/Distrinando/Target: el mail después de la carga dice lo que falta entregar de la nota', () => {
+    const conPend = { ...r, pendientePedidos: [{ pedidoId: 'P1', codigo: 'RBK1', descripcion: 'BB 4000', pendiente: 10 }] } as unknown as ResultadoFactura;
+    const m = textoAvisoAdmin({ ...o, r: conPend, nombrePedido: () => 'N° 1522' });
+    expect(m.asunto).toMatch(/\(entrega parcial\)$/);
+    expect(m.cuerpo).toContain('La factura coincide con la nota de pedido.');
+    expect(m.cuerpo).toMatch(/⏳ De la nota N° 1522 todavía falta entregar 10 u\. en 1 artículo\(s\):\n- RBK1 BB 4000: faltan 10 u\./);
   });
 });

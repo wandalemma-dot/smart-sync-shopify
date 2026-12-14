@@ -1076,6 +1076,22 @@ function lineasPrecio(r: ResultadoFactura): string[] {
   return out;
 }
 
+/**
+ * Lo que todavía falta entregar de las notas de esta factura (14-dic-2026, gax: «el mail me lo sigue armando como que
+ * está todo bien y no marca la diferencia de entrega»; para todos los que tienen nota de pedido). No es un error
+ * (entrega parcial): solo informa. Se corta en `max` artículos.
+ */
+export function lineasPendienteNota(r: ResultadoFactura, nombrePedido: (id: string) => string = (id) => id, max = 25): string[] {
+  const xs = (r.pendientePedidos ?? []).filter((x) => x.pendiente > 0);
+  if (!xs.length) return [];
+  const total = xs.reduce((t, x) => t + x.pendiente, 0);
+  const notas = [...new Set(xs.map((x) => x.pedidoId))];
+  const varias = notas.length > 1;
+  const lineas = xs.slice(0, max).map((x) => `- ${varias ? `${nombrePedido(x.pedidoId)} · ` : ''}${x.codigo} ${x.descripcion}: faltan ${x.pendiente} u.`);
+  if (xs.length > max) lineas.push(`- … y ${xs.length - max} artículo(s) más.`);
+  return [`⏳ De la nota ${notas.map(nombrePedido).join(' + ')} todavía falta entregar ${total} u. en ${xs.length} artículo(s):`, ...lineas];
+}
+
 /** Texto para administración: la factura, el remito y si coincide con la nota de pedido. Solo informa. */
 export function mensajePagos(r: ResultadoFactura, condicionesPago = '', nombrePedido: (id: string) => string = (id) => id, ingreso = ''): string {
   const f = r.factura;
@@ -1100,12 +1116,13 @@ export function mensajePagos(r: ResultadoFactura, condicionesPago = '', nombrePe
     lineas.push(...diferenciasInformativas(motivos.filter((m) => !/^NOTA FALTANTE:/.test(m))));
     if (precio.length) lineas.push('Precio distinto al del pedido:', ...precio);
   }
-  else if (!motivos.length && !precio.length) lineas.push('✅ Coincide con la nota de pedido: OK.');
+  else if (!motivos.length && !precio.length) lineas.push(r.pendientePedidos.some((x) => x.pendiente > 0) ? '✅ Lo facturado coincide con la nota de pedido.' : '✅ Coincide con la nota de pedido: OK.');
   else {
     lineas.push('⚠️ Diferencias con la nota de pedido:');
     lineas.push(...diferenciasInformativas(motivos));
     if (precio.length) lineas.push('Precio distinto al del pedido:', ...precio);
   }
+  if (r.semaforo !== 'incompleta') lineas.push(...lineasPendienteNota(r, nombrePedido));
   if (condicionesPago.trim()) lineas.push(`Recordar: ${condicionesPago.trim()}.`);
   return lineas.join('\n');
 }
@@ -1155,8 +1172,9 @@ export function conNoLlego(r: ResultadoFactura, codigos: Iterable<string>, parci
 /** El mail a administración, listo para abrir en Gmail con un toque. */
 export function mailPagos(r: ResultadoFactura, proveedor: string, condicionesPago = '', nombrePedido: (id: string) => string = (id) => id, ingreso = ''): { asunto: string; cuerpo: string } {
   const texto = mensajePagos(r, condicionesPago, nombrePedido, ingreso);
-  const ok = texto.includes('✅ Coincide');
-  const asunto = `Fac. ${ok ? 'OK ' : ''}${proveedor} - ${r.factura.numero}${ok ? '' : r.semaforo === 'incompleta' ? ' (control incompleto)' : r.notaFaltante ? ' (sin nota de pedido)' : ' (con diferencias)'}`;
+  const ok = texto.includes('✅ Coincide') || texto.includes('✅ Lo facturado coincide');
+  const parcial = ok && texto.includes('todavía falta entregar');
+  const asunto = `Fac. ${ok ? 'OK ' : ''}${proveedor} - ${r.factura.numero}${ok ? parcial ? ' (entrega parcial)' : '' : r.semaforo === 'incompleta' ? ' (control incompleto)' : r.notaFaltante ? ' (sin nota de pedido)' : ' (con diferencias)'}`;
   return { asunto, cuerpo: ['Hola,', '', texto, '', 'Saludos.'].join('\n') };
 }
 

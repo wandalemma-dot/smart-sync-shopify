@@ -233,6 +233,8 @@ function limpiarDetalleCarga(d) {
   if (x.faltan && typeof x.faltan === 'object' && num(x.faltan.unidades || 0) > 0) {
     out.faltan = { talles: talles(x.faltan.talles), unidades: num(x.faltan.unidades), ...(num(x.faltan.pack || 0) > 1 ? { pack: num(x.faltan.pack) } : {}) };
   }
+  // La carga ya anotó lo que faltó contra el remito (14-dic-2026): no se vuelve a deducir de lo cargado.
+  if (x.controlada === true) out.controlada = true;
   if (x.pasadas !== undefined) out.pasadas = lista(x.pasadas || [], 50).map((v) => ({ talle: txt(v?.talle, 20), cantidad: num(v?.cantidad || 0), orden: txt(v?.orden, 20) }));
   return out;
 }

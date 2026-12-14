@@ -194,6 +194,15 @@ describe('Llegó de menos (14-dic-2026, gax): la marca guarda lo que faltó', ()
     await aplicar(fn, { ...d, accion: 'reservarCarga', firma: 'y', detalle: {} });
     await aplicar(fn, { ...d, accion: 'terminarCarga', estado: 'cargada', detalle: { unidades: 2, faltan: { talles: [], unidades: 0 } } });
     expect((await leerTodo(fn, 'target')).cargas[`${c.entregaId}|60029`].detalle).toEqual({ unidades: 2 });
+    // La carga nueva anota que ya controló (solo true; cualquier otra cosa se descarta), también en marketplaces.
+    const e = { proveedor: 'ullua', entregaId: 'E1', codigo: '580580C' };
+    await aplicar(fn, { ...e, accion: 'reservarCarga', firma: 'z', detalle: {} });
+    await aplicar(fn, { ...e, accion: 'terminarCarga', estado: 'cargada', detalle: { unidades: 7, controlada: true } });
+    expect((await leerTodo(fn, 'ullua')).cargas['E1|580580C'].detalle).toEqual({ unidades: 7, controlada: true });
+    const g = { ...e, codigo: '580581C' };
+    await aplicar(fn, { ...g, accion: 'reservarCarga', firma: 'w', detalle: {} });
+    await aplicar(fn, { ...g, accion: 'terminarCarga', estado: 'cargada', detalle: { unidades: 7, controlada: 'si' } });
+    expect((await leerTodo(fn, 'ullua')).cargas['E1|580581C'].detalle).toEqual({ unidades: 7 });
   });
 });
 

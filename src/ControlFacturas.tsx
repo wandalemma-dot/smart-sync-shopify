@@ -36,7 +36,7 @@ import { comentarioTrello, conCargasAnteriores, fechaIngreso, filaPlanilla, resu
 import { cambiosDePrecio, enlacesMail, textoAvisoPrecio, type CambioPrecio, type MailsAviso } from './utils/avisoPrecio';
 import { diferenciasDeTalles, netosDeCarga, textoAvisoTalles } from './utils/avisoTalles';
 import { planCargaDistrinando } from './utils/cargaDistrinando';
-import { cargadoDe, codigosNoLlego, entregaArchivada, faltantesCarga, estadoCargaFactura, leerEstadoCargaId, noEntraronId, ordenesQueSalen, planCargaId, type OrdenQueSale, precioYCostoAntes, SUCURSAL_CARGA_ID, type EstadoCargaId } from './utils/cargaId';
+import { cargadoDe, codigosNoLlego, remitoPorCodigo, entregaArchivada, faltantesCarga, estadoCargaFactura, leerEstadoCargaId, noEntraronId, ordenesQueSalen, planCargaId, type OrdenQueSale, precioYCostoAntes, SUCURSAL_CARGA_ID, type EstadoCargaId } from './utils/cargaId';
 import { actualizarPreciosManualmente, shopifyGraphQL } from './utils/shopify';
 import {
   adjuntarATrello, apiControl, archivosParaTrello, boton, botonChico, botonPrincipal, enlace, fechaAr, hoy, inputSt, leerFotos, mensaje, slug, td, th,
@@ -256,7 +256,7 @@ function noEntroDeEntrega(facturaId: string, d: Datos, p: Prov): (NoEntro & { no
 // y lo cargado con menos de lo que dice el remito van al mail a administración y a la planilla.
 function analizarControl(ctrl: (Pedido & { archivada?: boolean })[], d: Datos, p: Prov) {
   const conMarcas = (res: ReturnType<typeof analizarFacturas>) => ({ ...res, facturas: res.facturas.map((r) =>
-    conNoLlego(r, codigosNoLlego(r.factura.id, d.cargas ?? {}, d.noLlego ?? {}), faltantesCarga(r.factura.id, d.cargas ?? {}))) });
+    conNoLlego(r, codigosNoLlego(r.factura.id, d.cargas ?? {}, d.noLlego ?? {}), faltantesCarga(r.factura.id, d.cargas ?? {}, r, p === 'id'))) });
   const opciones = { precioInforma: p === 'id' };
   const res = conMarcas(analizarFacturas(ctrl, d.facturas, d.asignaciones, d.remitos, undefined, opciones));
   if (!ctrl.some((x) => x.archivada)) return res;
@@ -1145,7 +1145,7 @@ export default function ControlFacturas() {
     if (!algo) return;
     // Lo que llegó de menos en esta carga todavía no está en el control de la pantalla (14-dic-2026).
     const r = conNoLlego(r0, [], resultados.flatMap((x) => (x.faltan ? [{ codigo: x.codigo, faltan: x.faltan }] : [])));
-    const datosAviso = { prov: p, r, resultados, sucursal: SUCURSAL_CARGA_ID, hoy: hoyAr(), ingreso: fechaIngreso(r.factura, r.remito).fecha };
+    const datosAviso = { prov: p, r, resultados, sucursal: SUCURSAL_CARGA_ID, hoy: hoyAr(), ingreso: fechaIngreso(r.factura, r.remito).fecha, nombrePedido };
     // El mail y la planilla cuentan toda la factura, también lo de cargas anteriores; el comentario de Trello, solo esta carga.
     const todo = { ...datosAviso, resultados: conCargasAnteriores(r.factura.id, resultados, datos.cargas ?? {}) };
     setAvisoAdmin(textoAvisoAdmin(todo));
@@ -1290,7 +1290,7 @@ export default function ControlFacturas() {
     && entregaArchivada(r, estadoCargaFactura(r, datos.cargas ?? {}, datos.noLlego), datos.archivo?.[r.factura.id]?.estado, prov !== 'distrinando');
   const cerradasEnt = facturasRes.filter(esCerrada);
   const abiertas = facturasRes.filter((r) => !esCerrada(r));
-  const tarjeta = (r: ResultadoFactura) => <TarjetaEntrega key={r.factura.id} r={r} naranja={prov === 'id' || prov === 'target'} abierta={abierta === r.factura.id}
+  const tarjeta = (r: ResultadoFactura) => <TarjetaEntrega key={r.factura.id} r={r} esId={prov === 'id'} naranja={prov === 'id' || prov === 'target'} abierta={abierta === r.factura.id}
       onAbrir={() => setAbierta(abierta === r.factura.id ? null : r.factura.id)} pedidos={pedidosOrd} cerradas={cerradas} nombrePedido={nombrePedido}
       manual={datos.asignaciones[r.factura.id] || []} condiciones={condiciones} ocupado={!!ocupado}
       onIngreso={(fecha) => guardar({ accion: 'guardarIngreso', facturaId: r.factura.id, fecha })}
@@ -1507,13 +1507,15 @@ const EXPLICA_ID = 'Lo que llegó (el remito, menos lo que salió para órdenes 
 const EXPLICA_TARGET = 'Lo que llegó (el remito) se SUMA al stock de Martínez. Target no trae talles: un producto por código. Los que no están en Shopify se crean (activos y en Point of Sale) con el nombre de la factura (lo podés cambiar), la marca del producto, las etiquetas «Target» y el código, SKU = código, precio = lista × 2 y costo = lista menos la bonificación de esa factura. Si un artículo viene en varios colores, tocá «🎨 Viene en varios colores»: cada color se crea como un producto aparte (nombre + color, SKU código-COLOR) y la suma de los colores tiene que dar lo que llegó. Los que ya están (con la etiqueta «Target») suman stock y costo nuevo (promedio ponderado si ya había stock); si el precio no llega a la lista × 2 hay que poner uno nuevo.';
 const EXPLICA_DISTRINANDO = 'Lo que llegó (el remito) se SUMA al stock de Martínez. Cada talle US entra en el talle de Shopify que da el SKU del proveedor, el AR que informa la nota o la tabla de talle que elijas; al lado de cada talle podés escribir otro si entró en otro. La tabla elegida se agrega a las etiquetas. Los talles que no existen se crean (SKU del proveedor, precio de la curva, costo de la factura) y los modelos nuevos se crean con precio Reebok (Mayorista × 1,8755, terminado en 999). Antes de sumar, el costo de la factura va a los talles que llegan y a los que están en 0 en Martínez (con stock: promedio ponderado). Por ahora solo Reebok calzado.';
 
-function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, manual, condiciones, ocupado, onAsignar, onBorrar, onDeposito, onFotos, onGuardarRemito, onBorrarRemito, onNota, onTrello, recordados, onSubirTrello, informe, onRecargarBorrada, res, todas, consejos, carga, mailsAdmin, proveedor, naranja, onIngreso, onPlanilla, separarColores }: {
+function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, manual, condiciones, ocupado, onAsignar, onBorrar, onDeposito, onFotos, onGuardarRemito, onBorrarRemito, onNota, onTrello, recordados, onSubirTrello, informe, onRecargarBorrada, res, todas, consejos, carga, mailsAdmin, proveedor, naranja, esId, onIngreso, onPlanilla, separarColores }: {
   /** Target: separar por colores lo ya cargado (21-nov-2026). */
   separarColores?: boolean;
   /** Para el mail a administración (se abre en Gmail con un toque). */
   mailsAdmin: MailsAviso; proveedor: string;
   /** iD: lo que no coincide va en naranja, no en rojo (19-nov-2026). */
   naranja?: boolean;
+  /** iD: lo cargado contra el remito cuenta packs y ventas separadas (`faltaContraRemito`). */
+  esId?: boolean;
   /** El día que entró la mercadería, escrito a mano (vacío = el día que se subió). */
   onIngreso: (fecha: string) => void;
   /** Corrige la fila de esta factura en la planilla de ingreso (solo si ya se cargó algo). */
@@ -1721,7 +1723,7 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
                   {carga && (() => {
                     // Una sola vez por código (14-dic-2026): si se repite en la factura, la carga es del código entero.
                     if (r.renglones.findIndex((y) => y.codigo === x.codigo) !== i) return <td style={td} />;
-                    const c = cargadoDe(f.id, x.codigo, carga.cargas, carga.noLlego);
+                    const c = cargadoDe(f.id, x.codigo, carga.cargas, carga.noLlego, remitoPorCodigo(r).get(x.codigo), esId);
                     const color = c.tipo === 'nollego' ? '#f87171' : c.tipo === 'cargado' ? '#34d399' : c.tipo === 'sin' ? undefined : '#fbbf24';
                     return <td style={{ ...td, color, opacity: c.tipo === 'sin' ? 0.6 : 1 }}>{c.texto}</td>;
                   })()}
