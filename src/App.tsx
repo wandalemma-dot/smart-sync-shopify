@@ -11,6 +11,7 @@ import Reposicion from './Reposicion';
 import PedidoId from './PedidoId';
 import CrearArticulo from './CrearArticulo';
 import ControlFacturas from './ControlFacturas';
+import ModificacionStock from './ModificacionStock';
 
 
 // Pestañas escondidas por pedido de gax (7-dic-2026: «por el momento no la voy a usar»). El código sigue:
@@ -18,7 +19,7 @@ import ControlFacturas from './ControlFacturas';
 const PESTANAS_OCULTAS: readonly string[] = ['sync', 'pedido'];
 export default function App() {
   // Pestaña activa: sincronización (lo de siempre) o reposición (pedido a iD).
-  const [tab, setTab] = useState<'sync' | 'pedido' | 'reposicion' | 'crear' | 'remitos'>('remitos');
+  const [tab, setTab] = useState<'sync' | 'pedido' | 'reposicion' | 'crear' | 'remitos' | 'ajuste'>('remitos');
   const [providerFile, setProviderFile] = useState<File | null>(null);
   const [reebokFiles, setReebokFiles] = useState<{ file: File; sheetName: string; sheets: string[] }[]>([]);
   const [readingFiles, setReadingFiles] = useState(false);
@@ -330,7 +331,7 @@ export default function App() {
 
       {/* ====== PESTAÑAS ====== */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '1.2rem' }}>
-        {([['sync', '🔄 Sincronización'], ['pedido', '📋 Armado de pedido iD'], ['reposicion', '📦 Reposición'], ['crear', '🆕 Crear artículo'], ['remitos', '🧾 Carga y control de entregas']] as const).filter(([id]) => !PESTANAS_OCULTAS.includes(id)).map(([id, label]) => (
+        {([['sync', '🔄 Sincronización'], ['pedido', '📋 Armado de pedido iD'], ['reposicion', '📦 Reposición'], ['crear', '🆕 Crear artículo'], ['remitos', '🧾 Carga y control de entregas'], ['ajuste', '✏️ Modificación de stock']] as const).filter(([id]) => !PESTANAS_OCULTAS.includes(id)).map(([id, label]) => (
           <button
             key={id}
             onClick={() => setTab(id)}
@@ -346,7 +347,7 @@ export default function App() {
         ))}
       </div>
 
-      {tab === 'pedido' ? <PedidoId /> : tab === 'remitos' ? <ControlFacturas /> : tab === 'crear' ? <CrearArticulo /> : tab === 'reposicion' ? <Reposicion /> : (<>
+      {tab === 'pedido' ? <PedidoId /> : tab === 'remitos' ? <ControlFacturas /> : tab === 'ajuste' ? <ModificacionStock /> : tab === 'crear' ? <CrearArticulo /> : tab === 'reposicion' ? <Reposicion /> : (<>
 
       {!previewReady ? (
         <div className="main-grid">
