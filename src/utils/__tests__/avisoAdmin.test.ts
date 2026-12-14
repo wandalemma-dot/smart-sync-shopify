@@ -49,6 +49,12 @@ describe('Aviso de carga a administración', () => {
     expect(cuerpo).not.toContain('coincide con la nota de pedido: OK');
     expect(cuerpo).toContain('NO LLEGÓ: EB5016');
   });
+  it('llegó una parte (14-dic-2026): la planilla dice qué talles', () => {
+    const nl = { ...r, semaforo: 'observaciones', noLlegaron: [{ codigo: 'BFRMCSI01', descripcion: 'X', cantidad: 1, neto: 1000, talles: 'XL ×1' }, { codigo: 'G1', descripcion: 'Y', cantidad: 2, neto: 1, talles: '×2' }],
+      motivos: ['NO LLEGÓ: BFRMCSI01 X: 1 u. no llegaron (XL ×1): el depósito cargó menos de lo que dice el remito ($ 1.000,00 neto).', ...r.motivos] } as unknown as ResultadoFactura;
+    expect(observacionesPlanilla(nl)).toBe('No llegó: BFRMCSI01 XL ×1 (1 u.), G1 (2 u.)');
+    expect(textoAvisoAdmin({ ...o, r: nl }).asunto).toMatch(/\(con diferencias\)$/);
+  });
   it('con diferencias: las informa, primero lo que no se pidió, sin reclamar', () => {
     const conDif = { ...r, semaforo: 'reclamar', totalSinPedirNeto: 60000, motivos: [
       'PRECIO: 1 artículo(s) más caros que en el pedido: $ 30.000,00 neto + IVA $ 6.300,00 + percepciones $ 3.300,00 = $ 39.600,00. Pedir nota de crédito por $ 30.000,00 neto más impuestos.',

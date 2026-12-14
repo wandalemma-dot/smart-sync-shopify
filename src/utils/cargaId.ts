@@ -924,12 +924,21 @@ export function estadoCargaFactura(r: ResultadoFactura, cargas: Record<string, C
 export function cargadoDe(facturaId: string, codigo: string, cargas: Record<string, CargaFamily>, noLlego: Record<string, unknown> = {}): { texto: string; tipo: 'cargado' | 'parcial' | 'nollego' | 'duda' | 'sin' } {
   const c = cargas[`${facturaId}|${codigo}`];
   const unidades = (x: CargaFamily) => x.detalle?.unidades ?? (x.detalle?.talles ?? []).reduce((s, t) => s + (Number(t.cantidad) || 0), 0);
-  if (c?.estado === 'cargada') return { texto: String(unidades(c)), tipo: 'cargado' };
+  const falta = c?.detalle?.faltan?.unidades ?? 0;
+  if (c?.estado === 'cargada') return falta > 0 ? { texto: `${unidades(c)} (no llegó ${falta})`, tipo: 'parcial' } : { texto: String(unidades(c)), tipo: 'cargado' };
   if (noLlego[`${facturaId}|${codigo}`]) return { texto: 'no llegó', tipo: 'nollego' };
   if (c?.estado === 'parcial') return { texto: `${unidades(c)} (parcial)`, tipo: 'parcial' };
   if (c?.estado === 'dudosa') return { texto: '¿? revisar', tipo: 'duda' };
   if (c?.estado === 'en curso') return { texto: 'cargando…', tipo: 'duda' };
   return { texto: 'sin cargar', tipo: 'sin' };
+}
+
+/** Artículos de la entrega cargados con menos de lo que dice el remito (14-dic-2026): para `conNoLlego`. */
+export function faltantesCarga(facturaId: string, cargas: Record<string, CargaFamily>): { codigo: string; faltan: NonNullable<NonNullable<CargaFamily['detalle']>['faltan']> }[] {
+  const pre = `${facturaId}|`;
+  return Object.entries(cargas)
+    .filter(([k, c]) => k.startsWith(pre) && c.estado !== 'en curso' && (c.detalle?.faltan?.unidades ?? 0) > 0)
+    .map(([k, c]) => ({ codigo: k.slice(pre.length), faltan: c.detalle!.faltan! }));
 }
 
 /** Códigos de la entrega sacados de la carga («no llegó») y no cargados: para `conNoLlego`. */

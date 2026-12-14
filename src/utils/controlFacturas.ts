@@ -265,7 +265,7 @@ export interface ResultadoFactura {
    * Facturado (y remitido) pero no llegó (14-dic-2026, gax, Distrinando 0039-00283913): lo que el depósito sacó de la
    * carga con «Sacar de la carga (no llegó)». Lo pone `conNoLlego`; el mail a administración y la planilla lo informan.
    */
-  noLlegaron?: { codigo: string; descripcion: string; cantidad: number; neto: number }[];
+  noLlegaron?: { codigo: string; descripcion: string; cantidad: number; neto: number; /** Llegó una parte: los talles que faltaron («XL ×1»). */ talles?: string }[];
 }
 
 export interface Impuestos { neto: number; iva: number; percepciones: number; total: number }
@@ -1116,21 +1116,40 @@ export function mensajePagos(r: ResultadoFactura, condicionesPago = '', nombrePe
  * administración y en la planilla) y, si estaba todo OK, pasa a ⚠️ observaciones (no a reclamo: la entrega se sigue
  * cerrando sola).
  */
-export function conNoLlego(r: ResultadoFactura, codigos: Iterable<string>): ResultadoFactura {
+export function conNoLlego(r: ResultadoFactura, codigos: Iterable<string>, parciales: { codigo: string; faltan: { talles: { talle: string; cantidad: number }[]; unidades: number; pack?: number } }[] = []): ResultadoFactura {
   const set = new Set([...codigos].map(claveCodigo));
-  if (!set.size) return r;
-  const por = new Map<string, { codigo: string; descripcion: string; cantidad: number; neto: number }>();
+  // Llegó una parte (14-dic-2026, gax: «que no se cancele todo el producto, sino que cuando uno pone las cantidades ahí
+  // escriba»): en la carga se escribió menos de lo que dice el remito. Lo ya informado no se repite.
+  const ya = new Set((r.noLlegaron ?? []).map((n) => claveCodigo(n.codigo)));
+  const parte = new Map(parciales.filter((p) => p.faltan.unidades > 0 && !set.has(claveCodigo(p.codigo))).map((p) => [claveCodigo(p.codigo), p]));
+  for (const k of ya) { set.delete(k); parte.delete(k); }
+  if (!set.size && !parte.size) return r;
+  const por = new Map<string, { codigo: string; descripcion: string; cantidad: number; neto: number; talles?: string }>();
+  const motivos: string[] = [];
   for (const x of r.factura.renglones) {
     const k = claveCodigo(x.codigo);
-    if (!set.has(k)) continue;
+    if (!set.has(k) && !parte.has(k)) continue;
     const a = por.get(k) ?? { codigo: x.codigo, descripcion: x.descripcion, cantidad: 0, neto: 0 };
     a.cantidad += x.cantidad; a.neto = Math.round((a.neto + (Number(x.total) || 0)) * 100) / 100;
     por.set(k, a);
   }
-  const noLlegaron = [...por.values()];
+  const noLlegaron: NonNullable<ResultadoFactura['noLlegaron']> = [];
+  for (const [k, a] of por) {
+    const p = parte.get(k);
+    if (!p) {
+      noLlegaron.push(a);
+      motivos.push(`NO LLEGÓ: ${a.codigo} ${a.descripcion}: ${a.cantidad} u. facturadas que no llegaron: el depósito lo sacó de la carga (${fmt(a.neto)} neto).`);
+      continue;
+    }
+    // Las cantidades de la carga van en unidades; en los packs de iD la factura cuenta packs.
+    const facturadas = a.cantidad * (p.faltan.pack ?? 1);
+    const neto = facturadas > 0 ? Math.round((a.neto / facturadas) * p.faltan.unidades * 100) / 100 : 0;
+    const talles = p.faltan.talles.map((t) => `${t.talle === 'u.' ? '' : `${t.talle} `}×${t.cantidad}`).join(', ');
+    noLlegaron.push({ codigo: a.codigo, descripcion: a.descripcion, cantidad: p.faltan.unidades, neto, talles });
+    motivos.push(`NO LLEGÓ: ${a.codigo} ${a.descripcion}: ${p.faltan.unidades} u. no llegaron${talles ? ` (${talles})` : ''}: el depósito cargó menos de lo que dice el remito${neto ? ` (${fmt(neto)} neto)` : ''}.`);
+  }
   if (!noLlegaron.length) return r;
-  const motivos = noLlegaron.map((n) => `NO LLEGÓ: ${n.codigo} ${n.descripcion}: ${n.cantidad} u. facturadas que no llegaron: el depósito lo sacó de la carga (${fmt(n.neto)} neto).`);
-  return { ...r, noLlegaron, motivos: [...motivos, ...r.motivos], semaforo: r.semaforo === 'ok' ? 'observaciones' : r.semaforo };
+  return { ...r, noLlegaron: [...(r.noLlegaron ?? []), ...noLlegaron], motivos: [...motivos, ...r.motivos], semaforo: r.semaforo === 'ok' ? 'observaciones' : r.semaforo };
 }
 
 /** El mail a administración, listo para abrir en Gmail con un toque. */

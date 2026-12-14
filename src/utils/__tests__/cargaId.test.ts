@@ -1,8 +1,8 @@
 // Carga de las entregas de iD en Shopify (12-nov-2026, pedido de gax). Shopify SIMULADO: ninguna escritura real.
 import { describe, it, expect, vi } from 'vitest';
-import { accionesElegidas, bajaConMargen, ejecutarCargaFamily, leerPrecio, sugeridoBaja, llegaAl50, precioAEscribir, resumenCarga, type CargaFamily, type DepsCarga, type ItemCarga } from '../cargaFamily';
+import { accionesElegidas, faltaDeItem, bajaConMargen, ejecutarCargaFamily, leerPrecio, sugeridoBaja, llegaAl50, precioAEscribir, resumenCarga, type CargaFamily, type DepsCarga, type ItemCarga } from '../cargaFamily';
 import {
-  ajusteDe, costoPromedio, marcaCodigoId, precioCargaId, entregaArchivada, estadoCargaFactura, cargadoDe, codigosNoLlego, firmaCargaId, formasCodigo, leerEstadoCargaId, leerPendientesId, leerVentasId, noEntraronId, ordenesQueSalen, refRemito, textoNoEntraron, packDeCarga, planCargaId, precioYCostoAntes, separarDe, sinCantidadPegadaLeCoq, talleEnShopify, tablaCargaId,
+  ajusteDe, costoPromedio, marcaCodigoId, precioCargaId, entregaArchivada, estadoCargaFactura, cargadoDe, codigosNoLlego, faltantesCarga, firmaCargaId, formasCodigo, leerEstadoCargaId, leerPendientesId, leerVentasId, noEntraronId, ordenesQueSalen, refRemito, textoNoEntraron, packDeCarga, planCargaId, precioYCostoAntes, separarDe, sinCantidadPegadaLeCoq, talleEnShopify, tablaCargaId,
   type EstadoCargaId, type OrdenPendienteId, type ProductoId, type VarianteId,
 } from '../cargaId';
 import { diferenciasDeTalles, netosDeCarga, textoAvisoTalles } from '../avisoTalles';
@@ -329,6 +329,22 @@ describe('iD: carga después de confirmar (precio y costo ANTES del stock)', () 
   }
   const plan = () => planCargaId(resultado([fila([{ talle: 'S', cantidad: 2 }])], [renglon(30000)]), estado(), {});
   const elecciones = (p = plan()) => ({ CTO0325003: { clave: p.items[0].opciones[0].clave, precio: 69900 } });
+
+  it('se escribió menos que el remito (14-dic-2026): anota lo que no llegó en la marca y en el resultado', async () => {
+    const gql = shopify({ inventorySetQuantities: setOk });
+    const precios = vi.fn(async (v: unknown) => ({ productVariantsBulkUpdate: { userErrors: [], productVariants: [], v } }));
+    const p = planCargaId(resultado([fila([{ talle: 'S', cantidad: 2 }])], [renglon(30000)]), estado(), {}, new Map(), new Map([['CTO0325003', { S: 1 }]]));
+    const d = deps(gql, precios);
+    const [res] = await ejecutarCargaFamily(p, elecciones(p), d);
+    expect(res.estado).toBe('cargada');
+    expect(res.faltan).toEqual({ talles: [{ talle: 'S', cantidad: 1 }], unidades: 1 });
+    expect(d.terminar).toHaveBeenCalledWith('CTO0325003', 'cargada', expect.objectContaining({ faltan: { talles: [{ talle: 'S', cantidad: 1 }], unidades: 1 } }));
+    // Con lo del remito no se anota nada.
+    const d2 = deps(shopify({ inventorySetQuantities: setOk }), precios);
+    const [ok] = await ejecutarCargaFamily(plan(), elecciones(), d2);
+    expect(ok.faltan).toBeUndefined();
+    expect(d2.terminar).toHaveBeenCalledWith('CTO0325003', 'cargada', expect.not.objectContaining({ faltan: expect.anything() }));
+  });
 
   it('cambia el precio de toda la curva y el costo de los talles sin stock propio, y después suma el stock', async () => {
     const orden: string[] = [];
@@ -1280,5 +1296,20 @@ describe('columna «Cargado» y no llegó (14-dic-2026)', () => {
     expect(cargadoDe('F1', 'Z', cargas, noLlego)).toEqual({ texto: 'sin cargar', tipo: 'sin' });
     // Lo cargado manda sobre «no llegó».
     expect(codigosNoLlego('F1', cargas, noLlego)).toEqual(['E']);
+  });
+  it('llegó una parte: faltaDeItem, faltantesCarga y la columna «Cargado»', () => {
+    expect(faltaDeItem({ talles: [{ talle: 'M', cantidad: 2, original: 2 }, { talle: 'XL', cantidad: 1, original: 2 }] })).toEqual({ talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 });
+    // Un talle por otro (no llegó el 12, vino el 13): no falta nada.
+    expect(faltaDeItem({ talles: [{ talle: '12', cantidad: 0, original: 1 }, { talle: '13', cantidad: 1, original: 0 }] })).toBeNull();
+    expect(faltaDeItem({ talles: [{ talle: '1', cantidad: 4, original: 6 }], pack: { unidades: 6 } } as Parameters<typeof faltaDeItem>[0])).toEqual({ talles: [{ talle: '1', cantidad: 2 }], unidades: 2, pack: 6 });
+    expect(faltaDeItem(undefined)).toBeNull();
+    const cargas = {
+      'F1|A': { estado: 'cargada', detalle: { unidades: 3, faltan: { talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 } } },
+      'F1|B': { estado: 'en curso', detalle: { faltan: { talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 } } },
+      'F1|C': { estado: 'cargada', detalle: { unidades: 2 } },
+    } as unknown as Parameters<typeof cargadoDe>[2];
+    expect(faltantesCarga('F1', cargas)).toEqual([{ codigo: 'A', faltan: { talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 } }]);
+    expect(cargadoDe('F1', 'A', cargas)).toEqual({ texto: '3 (no llegó 1)', tipo: 'parcial' });
+    expect(cargadoDe('F1', 'C', cargas)).toEqual({ texto: '2', tipo: 'cargado' });
   });
 });

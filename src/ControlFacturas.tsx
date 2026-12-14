@@ -36,7 +36,7 @@ import { comentarioTrello, conCargasAnteriores, fechaIngreso, filaPlanilla, resu
 import { cambiosDePrecio, enlacesMail, textoAvisoPrecio, type CambioPrecio, type MailsAviso } from './utils/avisoPrecio';
 import { diferenciasDeTalles, netosDeCarga, textoAvisoTalles } from './utils/avisoTalles';
 import { planCargaDistrinando } from './utils/cargaDistrinando';
-import { cargadoDe, codigosNoLlego, entregaArchivada, estadoCargaFactura, leerEstadoCargaId, noEntraronId, ordenesQueSalen, planCargaId, type OrdenQueSale, precioYCostoAntes, SUCURSAL_CARGA_ID, type EstadoCargaId } from './utils/cargaId';
+import { cargadoDe, codigosNoLlego, entregaArchivada, faltantesCarga, estadoCargaFactura, leerEstadoCargaId, noEntraronId, ordenesQueSalen, planCargaId, type OrdenQueSale, precioYCostoAntes, SUCURSAL_CARGA_ID, type EstadoCargaId } from './utils/cargaId';
 import { actualizarPreciosManualmente, shopifyGraphQL } from './utils/shopify';
 import {
   adjuntarATrello, apiControl, archivosParaTrello, boton, botonChico, botonPrincipal, enlace, fechaAr, hoy, inputSt, leerFotos, mensaje, slug, td, th,
@@ -251,12 +251,12 @@ function noEntroDeEntrega(facturaId: string, d: Datos, p: Prov): (NoEntro & { no
   } catch { return []; }
 }
 
-// 14-dic-2026 (gax, Distrinando 0039-00283913: «facturaron y remitieron y no llegó»): lo sacado de la carga con
-// «no llegó» va al mail a administración y a la planilla. Proveedores donde se aplica:
-const INFORMA_NO_LLEGO: ReadonlySet<Prov> = new Set<Prov>(['distrinando']);
+// 14-dic-2026 (gax, Distrinando 0039-00283913: «facturaron y remitieron y no llegó»; ese día, para todos: «que no se
+// cancele todo el producto, sino que cuando uno pone las cantidades ahí escriba»): lo sacado de la carga con «no llegó»
+// y lo cargado con menos de lo que dice el remito van al mail a administración y a la planilla.
 function analizarControl(ctrl: (Pedido & { archivada?: boolean })[], d: Datos, p: Prov) {
-  const conMarcas = (res: ReturnType<typeof analizarFacturas>) => !INFORMA_NO_LLEGO.has(p) ? res
-    : { ...res, facturas: res.facturas.map((r) => conNoLlego(r, codigosNoLlego(r.factura.id, d.cargas ?? {}, d.noLlego ?? {}))) };
+  const conMarcas = (res: ReturnType<typeof analizarFacturas>) => ({ ...res, facturas: res.facturas.map((r) =>
+    conNoLlego(r, codigosNoLlego(r.factura.id, d.cargas ?? {}, d.noLlego ?? {}), faltantesCarga(r.factura.id, d.cargas ?? {}))) });
   const opciones = { precioInforma: p === 'id' };
   const res = conMarcas(analizarFacturas(ctrl, d.facturas, d.asignaciones, d.remitos, undefined, opciones));
   if (!ctrl.some((x) => x.archivada)) return res;
@@ -1139,10 +1139,12 @@ export default function ControlFacturas() {
    * comenta lo cargado en la tarjeta de cada nota de la entrega (automático) y arma el mail a administración
    * con los datos de la planilla de ingreso (lo envía la persona).
    */
-  async function avisarCarga(p: Prov, r: ResultadoFactura, resultados: ResultadoCarga[]) {
+  async function avisarCarga(p: Prov, r0: ResultadoFactura, resultados: ResultadoCarga[]) {
     if (esMarket(p)) return;
     const algo = resultados.some((x) => (x.detalle?.sumados.length ?? 0) > 0 || (x.detalle?.pasadas.length ?? 0) > 0);
     if (!algo) return;
+    // Lo que llegó de menos en esta carga todavía no está en el control de la pantalla (14-dic-2026).
+    const r = conNoLlego(r0, [], resultados.flatMap((x) => (x.faltan ? [{ codigo: x.codigo, faltan: x.faltan }] : [])));
     const datosAviso = { prov: p, r, resultados, sucursal: SUCURSAL_CARGA_ID, hoy: hoyAr(), ingreso: fechaIngreso(r.factura, r.remito).fecha };
     // El mail y la planilla cuentan toda la factura, también lo de cargas anteriores; el comentario de Trello, solo esta carga.
     const todo = { ...datosAviso, resultados: conCargasAnteriores(r.factura.id, resultados, datos.cargas ?? {}) };

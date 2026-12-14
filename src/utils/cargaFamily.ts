@@ -122,12 +122,30 @@ export interface EstadoCarga {
   /** Variantes y stock en FAMILYARG de los productos que pueden recibir stock. */
   productos: Record<string, ProductoCarga>;
 }
+/**
+ * Lo que llegó de menos (14-dic-2026, gax: «que no se cancele todo el producto, sino que cuando uno pone las cantidades
+ * ahí escriba»): en la carga se escribió menos de lo que dice el remito. `talles` = talle → unidades que faltaron;
+ * `unidades` = cuánto falta en total (lo de menos menos lo que llegó de más en otro talle); `pack` = iD, unidades por
+ * pack (las cantidades ya son unidades).
+ */
+export interface FaltaCarga { talles: { talle: string; cantidad: number }[]; unidades: number; pack?: number }
+
+/** Lo que llegó de menos de un artículo de la carga, según lo escrito contra el remito (null = llegó todo). */
+export function faltaDeItem(it: Pick<ItemCarga, 'talles' | 'pack'> | undefined): FaltaCarga | null {
+  const ts = it?.talles ?? [];
+  const unidades = ts.reduce((s, t) => s + (t.original - t.cantidad), 0);
+  const talles = ts.filter((t) => t.cantidad < t.original).map((t) => ({ talle: t.talle, cantidad: t.original - t.cantidad }));
+  if (unidades <= 0 || !talles.length) return null;
+  const pack = it?.pack && !it.pack.error && it.pack.unidades > 1 ? { pack: it.pack.unidades } : {};
+  return { talles, unidades, ...pack };
+}
+
 /** Marca guardada en la base por entrega y artículo. */
 export interface CargaFamily {
   estado: 'en curso' | 'cargada' | 'parcial' | 'dudosa';
   fecha: string;
   firma: string;
-  detalle?: { accion?: 'alta' | 'reposicion'; productoId?: string; titulo?: string; unidades?: number; mensaje?: string; talles?: { talle: string; cantidad: number }[]; pasadas?: VentaPasada[] };
+  detalle?: { accion?: 'alta' | 'reposicion'; productoId?: string; titulo?: string; unidades?: number; mensaje?: string; talles?: { talle: string; cantidad: number }[]; pasadas?: VentaPasada[]; faltan?: FaltaCarga };
   /** Ya quedó anotada en el registro de cargas. */
   registrado?: boolean;
 }
@@ -964,7 +982,7 @@ export interface DetalleResultado {
   pasadas: VentaPasada[];
   notas: string[];
 }
-export interface ResultadoCarga { codigo: string; estado: 'cargada' | 'parcial' | 'dudosa' | 'error' | 'saltado'; mensaje: string; productoId?: string; detalle?: DetalleResultado }
+export interface ResultadoCarga { codigo: string; estado: 'cargada' | 'parcial' | 'dudosa' | 'error' | 'saltado'; mensaje: string; productoId?: string; detalle?: DetalleResultado; /** Llegó de menos (lo escrito contra el remito). */ faltan?: FaltaCarga }
 /** talles: lo mandado a Shopify por talle, sin lo que Shopify rechazó (para el registro de cargas). */
 type Paso = { estado: 'cargada' | 'parcial' | 'dudosa' | 'error'; mensaje: string; productoId?: string; titulo?: string; unidades?: number; talles?: { talle: string; cantidad: number }[]; sumados?: TalleSumado[]; extra?: string };
 
@@ -1423,29 +1441,32 @@ export async function ejecutarCargaFamily(plan: PlanCarga, elecciones: Eleccione
           : hechas.length < pasos.length || hechas.some((p) => p.paso.estado === 'parcial') ? 'parcial' : 'cargada';
         const mensaje = pasos.map((p) => `${p.x.color}: ${p.paso.mensaje}`).join(' ').slice(0, 600);
         const talles = hechas.map((p) => ({ talle: p.x.color ?? '', cantidad: p.paso.unidades ?? (p.paso.talles ?? []).reduce((s, t) => s + t.cantidad, 0) }));
-        try { await deps.terminar(codigo, estado, { accion: tipoGrupo, titulo: tituloGrupo, unidades: talles.reduce((s, t) => s + t.cantidad, 0), mensaje, talles } as CargaFamily['detalle']); }
+        const falta = faltaDeItem(plan.items.find((it) => it.codigo === codigo));
+        try { await deps.terminar(codigo, estado, { accion: tipoGrupo, titulo: tituloGrupo, unidades: talles.reduce((s, t) => s + t.cantidad, 0), mensaje, talles, ...(falta ? { faltan: falta } : {}) } as CargaFamily['detalle']); }
         catch { nota = ' (No pude anotar el resultado en la base: NO lo vuelvas a cargar.)'; }
         if (hechas.length < pasos.length) nota += ' Algún color no se cargó y la marca quedó puesta: cargá a mano los que faltan.';
       }
       for (const p of pasos) {
         if (nota) p.hecho.notas.push(nota.trim());
-        out.push({ codigo, estado: p.paso.estado, mensaje: `${p.x.color}: ${p.paso.mensaje}${nota}`, ...(p.paso.productoId ? { productoId: p.paso.productoId } : {}), detalle: p.hecho });
+        const falta = hechas.length ? faltaDeItem(plan.items.find((it) => it.codigo === codigo)) : null;
+        out.push({ codigo, estado: p.paso.estado, mensaje: `${p.x.color}: ${p.paso.mensaje}${nota}`, ...(p.paso.productoId ? { productoId: p.paso.productoId } : {}), detalle: p.hecho, ...(falta && p === pasos[0] ? { faltan: falta } : {}) });
       }
       continue;
     }
     const { accion } = grupo[0];
     const { paso, renombrado, precioOk } = await ejecutarAccion(codigo, accion, plan, deps);
     let mensaje = paso.mensaje;
+    const falta = paso.estado === 'error' ? null : faltaDeItem(plan.items.find((it) => it.codigo === codigo));
     if (paso.estado === 'error') {
       // Shopify no escribió nada: se libera la marca para poder volver a armar la carga.
       try { await deps.liberar(codigo); } catch { mensaje += ' (No pude liberar la marca: liberala a mano después de revisar.)'; }
     } else {
-      try { await deps.terminar(codigo, paso.estado, { accion: accion.tipo, productoId: paso.productoId, titulo: paso.titulo ?? accion.titulo, unidades: paso.unidades, mensaje: paso.mensaje.slice(0, 600), ...(paso.talles ? { talles: paso.talles } : {}) }); }
+      try { await deps.terminar(codigo, paso.estado, { accion: accion.tipo, productoId: paso.productoId, titulo: paso.titulo ?? accion.titulo, unidades: paso.unidades, mensaje: paso.mensaje.slice(0, 600), ...(paso.talles ? { talles: paso.talles } : {}), ...(falta ? { faltan: falta } : {}) }); }
       catch { mensaje += ' (No pude anotar el resultado en la base: NO lo vuelvas a cargar.)'; }
     }
     const hecho = detalleDe(accion, paso, renombrado, precioOk);
     if (mensaje !== paso.mensaje) hecho.notas.push(mensaje.slice(paso.mensaje.length).trim());
-    out.push({ codigo, estado: paso.estado, mensaje, ...(paso.productoId ? { productoId: paso.productoId } : {}), detalle: hecho });
+    out.push({ codigo, estado: paso.estado, mensaje, ...(paso.productoId ? { productoId: paso.productoId } : {}), detalle: hecho, ...(falta ? { faltan: falta } : {}) });
     if (accion.tipo === 'reposicion' && accion.mover?.length) {
       if (paso.estado === 'cargada') mover.push({ codigo, ventas: accion.mover });
       else if (paso.estado !== 'error') {

@@ -229,6 +229,10 @@ function limpiarDetalleCarga(d) {
   if (x.mensaje) out.mensaje = txt(x.mensaje, 600);
   if (x.talles !== undefined) out.talles = talles(x.talles);
   // Ventas de iD pasadas a Martínez (26-nov-2026): para que el mail a administración cuente las de cargas anteriores.
+  // Llegó de menos (14-dic-2026): lo escrito en la carga contra el remito, para el mail y la planilla.
+  if (x.faltan && typeof x.faltan === 'object' && num(x.faltan.unidades || 0) > 0) {
+    out.faltan = { talles: talles(x.faltan.talles), unidades: num(x.faltan.unidades), ...(num(x.faltan.pack || 0) > 1 ? { pack: num(x.faltan.pack) } : {}) };
+  }
   if (x.pasadas !== undefined) out.pasadas = lista(x.pasadas || [], 50).map((v) => ({ talle: txt(v?.talle, 20), cantidad: num(v?.cantidad || 0), orden: txt(v?.orden, 20) }));
   return out;
 }

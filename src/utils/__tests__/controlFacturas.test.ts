@@ -156,6 +156,22 @@ describe('control de facturas contra pedidos', () => {
     expect(mailPagos(n, 'Distrinando').asunto).toBe('Fac. Distrinando - 0001-00000001 (con diferencias)');
   });
 
+  it('llegó una parte (14-dic-2026, gax: «cuando uno pone las cantidades ahí escriba»): se cargó menos que el remito → lo informa', () => {
+    const r = analizarFacturas([pA], [factura('1', '2026-10-05', [ren('X1', 5), ren('ROJO', 2)])]).facturas[0];
+    const n = conNoLlego(r, [], [{ codigo: 'ROJO', faltan: { talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 } }]);
+    expect(n.semaforo).toBe('observaciones');
+    expect(n.noLlegaron).toEqual([{ codigo: 'ROJO', descripcion: 'ROJO', cantidad: 1, neto: 60000, talles: 'XL ×1' }]);
+    expect(n.motivos[0]).toBe('NO LLEGÓ: ROJO ROJO: 1 u. no llegaron (XL ×1): el depósito cargó menos de lo que dice el remito ($ 60.000,00 neto).');
+    expect(mensajePagos(n)).toContain('- NO LLEGÓ: ROJO ROJO: 1 u.');
+    // Packs de iD: la factura cuenta packs (2 de 6 = 12 u.), la carga unidades.
+    const p = conNoLlego(r, [], [{ codigo: 'ROJO', faltan: { talles: [{ talle: '1', cantidad: 3 }], unidades: 3, pack: 6 } }]);
+    expect(p.noLlegaron?.[0].neto).toBe(30000);
+    // Sacado de la carga manda sobre la parte; lo ya informado no se repite.
+    expect(conNoLlego(r, ['ROJO'], [{ codigo: 'ROJO', faltan: { talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 } }]).noLlegaron?.[0].cantidad).toBe(2);
+    expect(conNoLlego(n, [], [{ codigo: 'ROJO', faltan: { talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 } }])).toBe(n);
+    expect(conNoLlego(r, [], [{ codigo: 'ROJO', faltan: { talles: [], unidades: 0 } }])).toBe(r);
+  });
+
   it('nota faltante (24-nov-2026, factura 0016-00006439): casi nada sale de las notas → avisa que falta la nota, no nombra la nota como «el pedido»', () => {
     // Una nota con dos artículos de la factura; los otros cuatro no están en ninguna nota.
     const nota: Pedido = { id: 'N', nombre: 'N', nroProveedor: '00002654', fecha: '2026-11-18', lineas: [linea('X1', '40', 1), linea('Y9', '38', 2)] };
