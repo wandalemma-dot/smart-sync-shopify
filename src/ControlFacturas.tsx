@@ -14,7 +14,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import * as XLSX from 'xlsx';
 import Asistente from './Asistente';
 import {
-  analizarFacturas, claveCodigo, notaDisponible, claveRecepcion, huellaPedido, compararRecepcion, fmt, mailPagos, mensajePagos, reporteReclamo, resumenPedidos,
+  analizarFacturas, claveCodigo, conNoLlego, notaDisponible, claveRecepcion, huellaPedido, compararRecepcion, fmt, mailPagos, mensajePagos, reporteReclamo, resumenPedidos,
   type ControlRenglon, type CopiaPlanilla, type Factura, type Pedido, type Recepcion, type Remito, type ResultadoFactura, type ResultadoGeneral,
 } from './utils/controlFacturas';
 import { filasPdf, leerFacturaDistrinando, leerFacturaId, leerPedidoAuto, leerTextoRemito, textoRemito, type HojaMarcada, type ItemPdf } from './utils/lectoresFacturas';
@@ -36,7 +36,7 @@ import { comentarioTrello, conCargasAnteriores, fechaIngreso, filaPlanilla, resu
 import { cambiosDePrecio, enlacesMail, textoAvisoPrecio, type CambioPrecio, type MailsAviso } from './utils/avisoPrecio';
 import { diferenciasDeTalles, netosDeCarga, textoAvisoTalles } from './utils/avisoTalles';
 import { planCargaDistrinando } from './utils/cargaDistrinando';
-import { entregaArchivada, estadoCargaFactura, leerEstadoCargaId, noEntraronId, ordenesQueSalen, planCargaId, type OrdenQueSale, precioYCostoAntes, SUCURSAL_CARGA_ID, type EstadoCargaId } from './utils/cargaId';
+import { cargadoDe, codigosNoLlego, entregaArchivada, estadoCargaFactura, leerEstadoCargaId, noEntraronId, ordenesQueSalen, planCargaId, type OrdenQueSale, precioYCostoAntes, SUCURSAL_CARGA_ID, type EstadoCargaId } from './utils/cargaId';
 import { actualizarPreciosManualmente, shopifyGraphQL } from './utils/shopify';
 import {
   adjuntarATrello, apiControl, archivosParaTrello, boton, botonChico, botonPrincipal, enlace, fechaAr, hoy, inputSt, leerFotos, mensaje, slug, td, th,
@@ -251,14 +251,19 @@ function noEntroDeEntrega(facturaId: string, d: Datos, p: Prov): (NoEntro & { no
   } catch { return []; }
 }
 
+// 14-dic-2026 (gax, Distrinando 0039-00283913: «facturaron y remitieron y no llegó»): lo sacado de la carga con
+// «no llegó» va al mail a administración y a la planilla. Proveedores donde se aplica:
+const INFORMA_NO_LLEGO: ReadonlySet<Prov> = new Set<Prov>(['distrinando']);
 function analizarControl(ctrl: (Pedido & { archivada?: boolean })[], d: Datos, p: Prov) {
+  const conMarcas = (res: ReturnType<typeof analizarFacturas>) => !INFORMA_NO_LLEGO.has(p) ? res
+    : { ...res, facturas: res.facturas.map((r) => conNoLlego(r, codigosNoLlego(r.factura.id, d.cargas ?? {}, d.noLlego ?? {}))) };
   const opciones = { precioInforma: p === 'id' };
-  const res = analizarFacturas(ctrl, d.facturas, d.asignaciones, d.remitos, undefined, opciones);
+  const res = conMarcas(analizarFacturas(ctrl, d.facturas, d.asignaciones, d.remitos, undefined, opciones));
   if (!ctrl.some((x) => x.archivada)) return res;
   const cargaEnt = p === 'id' || p === 'distrinando' || p === 'target';
   const abiertas = new Set(res.facturas.filter((r) => !(cargaEnt
     && entregaArchivada(r, estadoCargaFactura(r, d.cargas ?? {}, d.noLlego), d.archivo?.[r.factura.id]?.estado, p !== 'distrinando'))).map((r) => r.factura.id));
-  return analizarFacturas(ctrl, d.facturas, d.asignaciones, d.remitos, abiertas, opciones);
+  return conMarcas(analizarFacturas(ctrl, d.facturas, d.asignaciones, d.remitos, abiertas, opciones));
 }
 const sinListas = (elegidas: string[]) => elegidas.length
   ? 'Las listas de Trello elegidas como pedidos pendientes ya no están en el tablero: elegilas de nuevo en «Notas de pedido cargadas».'
@@ -1702,7 +1707,7 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ borderCollapse: 'collapse', fontSize: '0.8rem', width: '100%' }}>
-              <thead><tr><th style={th}>Código</th><th style={th}>Descripción</th><th style={th}>Pedido</th><th style={th}>Facturado</th><th style={th}>Remito</th><th style={th}>Precio pedido</th><th style={th}>Precio factura</th><th style={th}>Estado</th></tr></thead>
+              <thead><tr><th style={th}>Código</th><th style={th}>Descripción</th><th style={th}>Pedido</th><th style={th}>Facturado</th><th style={th}>Remito</th>{carga && <th style={th} title="Lo que se sumó en Shopify en la carga de esta entrega.">Cargado</th>}<th style={th}>Precio pedido</th><th style={th}>Precio factura</th><th style={th}>Estado</th></tr></thead>
               <tbody>{r.renglones.map((x, i) => {
                 const fr = f.renglones[i];
                 const [estado, color] = estadoRenglon(x, nombrePedido, naranja, r.precioInformativo);
@@ -1711,6 +1716,13 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
                   <td style={td}>{x.pedidoCantidad ?? '—'}{x.yaFacturadoAntes ? <span style={{ opacity: 0.7 }}> (ya fact. {x.yaFacturadoAntes})</span> : null}</td>
                   <td style={td}>{x.cantidad}</td>
                   <td style={td}>{x.remito ?? '—'}</td>
+                  {carga && (() => {
+                    // Una sola vez por código (14-dic-2026): si se repite en la factura, la carga es del código entero.
+                    if (r.renglones.findIndex((y) => y.codigo === x.codigo) !== i) return <td style={td} />;
+                    const c = cargadoDe(f.id, x.codigo, carga.cargas, carga.noLlego);
+                    const color = c.tipo === 'nollego' ? '#f87171' : c.tipo === 'cargado' ? '#34d399' : c.tipo === 'sin' ? undefined : '#fbbf24';
+                    return <td style={{ ...td, color, opacity: c.tipo === 'sin' ? 0.6 : 1 }}>{c.texto}</td>;
+                  })()}
                   <td style={td}>{x.precioPedido === null ? '—' : `${fmt(x.precioPedido)}${x.bonifPedido ? ` −${x.bonifPedido}%` : ''}`}</td>
                   <td style={td}>{fmt(fr.precioUnitario)}{fr.bonificacion ? ` −${fr.bonificacion}%` : ''}</td>
                   <td style={{ ...td, color }}>{estado}</td>

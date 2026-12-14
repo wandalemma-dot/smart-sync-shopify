@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { accionesElegidas, bajaConMargen, ejecutarCargaFamily, leerPrecio, sugeridoBaja, llegaAl50, precioAEscribir, resumenCarga, type CargaFamily, type DepsCarga, type ItemCarga } from '../cargaFamily';
 import {
-  ajusteDe, costoPromedio, marcaCodigoId, precioCargaId, entregaArchivada, estadoCargaFactura, firmaCargaId, formasCodigo, leerEstadoCargaId, leerPendientesId, leerVentasId, noEntraronId, ordenesQueSalen, refRemito, textoNoEntraron, packDeCarga, planCargaId, precioYCostoAntes, separarDe, sinCantidadPegadaLeCoq, talleEnShopify, tablaCargaId,
+  ajusteDe, costoPromedio, marcaCodigoId, precioCargaId, entregaArchivada, estadoCargaFactura, cargadoDe, codigosNoLlego, firmaCargaId, formasCodigo, leerEstadoCargaId, leerPendientesId, leerVentasId, noEntraronId, ordenesQueSalen, refRemito, textoNoEntraron, packDeCarga, planCargaId, precioYCostoAntes, separarDe, sinCantidadPegadaLeCoq, talleEnShopify, tablaCargaId,
   type EstadoCargaId, type OrdenPendienteId, type ProductoId, type VarianteId,
 } from '../cargaId';
 import { diferenciasDeTalles, netosDeCarga, textoAvisoTalles } from '../avisoTalles';
@@ -1260,5 +1260,25 @@ describe('iD: talles de letras que no existen se crean solos (12-dic-2026, gax, 
     // Producto sin talles (Default Title) y llega una letra.
     const unico: ProductoId = { ...nova(), variantes: [variante('Default Title', 0)] };
     expect(planCargaId(llega([{ talle: 'M', cantidad: 1 }]), est(unico), {}).items[0].estado).toBe('bloqueado');
+  });
+});
+
+describe('columna «Cargado» y no llegó (14-dic-2026)', () => {
+  it('cargadoDe y codigosNoLlego', () => {
+    const cargas = {
+      'F1|A': { estado: 'cargada', detalle: { unidades: 3 } },
+      'F1|B': { estado: 'cargada', detalle: { talles: [{ talle: '40', cantidad: 1 }, { talle: '41', cantidad: 2 }] } },
+      'F1|C': { estado: 'parcial', detalle: { unidades: 1 } },
+      'F1|D': { estado: 'dudosa' },
+    } as unknown as Parameters<typeof cargadoDe>[2];
+    const noLlego = { 'F1|E': { fecha: 'x' }, 'F1|A': { fecha: 'x' }, 'F2|E': { fecha: 'x' } };
+    expect(cargadoDe('F1', 'A', cargas, noLlego)).toEqual({ texto: '3', tipo: 'cargado' });
+    expect(cargadoDe('F1', 'B', cargas, noLlego)).toEqual({ texto: '3', tipo: 'cargado' });
+    expect(cargadoDe('F1', 'C', cargas, noLlego)).toEqual({ texto: '1 (parcial)', tipo: 'parcial' });
+    expect(cargadoDe('F1', 'D', cargas, noLlego).tipo).toBe('duda');
+    expect(cargadoDe('F1', 'E', cargas, noLlego)).toEqual({ texto: 'no llegó', tipo: 'nollego' });
+    expect(cargadoDe('F1', 'Z', cargas, noLlego)).toEqual({ texto: 'sin cargar', tipo: 'sin' });
+    // Lo cargado manda sobre «no llegó».
+    expect(codigosNoLlego('F1', cargas, noLlego)).toEqual(['E']);
   });
 });

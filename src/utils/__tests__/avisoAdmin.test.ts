@@ -40,6 +40,15 @@ describe('Aviso de carga a administración', () => {
     expect(cuerpo).not.toContain('NOTA FALTANTE');
     expect(observacionesPlanilla(sinNota)).toBe('Sin nota de pedido (38 de 41 u.) · Facturado sin pedir ($ 900.000 neto)');
   });
+  it('no llegó (14-dic-2026): la planilla y el mail no dicen OK', () => {
+    const nl = { ...r, semaforo: 'observaciones', noLlegaron: [{ codigo: 'EB5016', descripcion: 'X', cantidad: 2, neto: 1000 }],
+      motivos: ['NO LLEGÓ: EB5016 X: 2 u. facturadas que no llegaron: el depósito lo sacó de la carga ($ 1.000,00 neto).', ...r.motivos] } as unknown as ResultadoFactura;
+    expect(observacionesPlanilla(nl)).toBe('No llegó: EB5016 (2 u.)');
+    const { asunto, cuerpo } = textoAvisoAdmin({ ...o, r: nl });
+    expect(asunto).toBe('Fac. ID - 0011-00139953 (con diferencias)');
+    expect(cuerpo).not.toContain('coincide con la nota de pedido: OK');
+    expect(cuerpo).toContain('NO LLEGÓ: EB5016');
+  });
   it('con diferencias: las informa, primero lo que no se pidió, sin reclamar', () => {
     const conDif = { ...r, semaforo: 'reclamar', totalSinPedirNeto: 60000, motivos: [
       'PRECIO: 1 artículo(s) más caros que en el pedido: $ 30.000,00 neto + IVA $ 6.300,00 + percepciones $ 3.300,00 = $ 39.600,00. Pedir nota de crédito por $ 30.000,00 neto más impuestos.',

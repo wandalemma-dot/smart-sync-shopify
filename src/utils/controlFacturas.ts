@@ -261,6 +261,11 @@ export interface ResultadoFactura {
    * más caro que la nota es una observación (amarillo), no un reclamo. true si hay algo más caro y es iD.
    */
   precioInformativo?: boolean;
+  /**
+   * Facturado (y remitido) pero no llegó (14-dic-2026, gax, Distrinando 0039-00283913): lo que el depósito sacó de la
+   * carga con «Sacar de la carga (no llegó)». Lo pone `conNoLlego`; el mail a administración y la planilla lo informan.
+   */
+  noLlegaron?: { codigo: string; descripcion: string; cantidad: number; neto: number }[];
 }
 
 export interface Impuestos { neto: number; iva: number; percepciones: number; total: number }
@@ -1055,7 +1060,7 @@ export function diferenciasInformativas(motivos: string[]): string[] {
  * informar la diferencia… que no manden algo que no se pidió»). Afuera lo interno del control: a qué nota
  * corresponde cada artículo (OTRA NOTA), lo que falta entregar, adelantos y avisos de carga.
  */
-const PARA_ADMIN = /^(NOTA FALTANTE:|FACTURADO SIN PEDIR:|DOBLE COBRO:|TALLES:|REMITO: facturaron |REMITO: llegó |CUENTAS:)| no figura en ninguna nota de pedido/;
+const PARA_ADMIN = /^(NO LLEGÓ:|NOTA FALTANTE:|FACTURADO SIN PEDIR:|DOBLE COBRO:|TALLES:|REMITO: facturaron |REMITO: llegó |CUENTAS:)| no figura en ninguna nota de pedido/;
 
 function lineasPrecio(r: ResultadoFactura): string[] {
   const out: string[] = [];
@@ -1103,6 +1108,29 @@ export function mensajePagos(r: ResultadoFactura, condicionesPago = '', nombrePe
   }
   if (condicionesPago.trim()) lineas.push(`Recordar: ${condicionesPago.trim()}.`);
   return lineas.join('\n');
+}
+
+/**
+ * Lo facturado que el depósito marcó «no llegó» (14-dic-2026, gax: «facturaron y remitieron y no llegó… el mail no
+ * debería ser así»). Solo cuenta lo sacado de la carga y no cargado. Suma un motivo «NO LLEGÓ» (va en el mail a
+ * administración y en la planilla) y, si estaba todo OK, pasa a ⚠️ observaciones (no a reclamo: la entrega se sigue
+ * cerrando sola).
+ */
+export function conNoLlego(r: ResultadoFactura, codigos: Iterable<string>): ResultadoFactura {
+  const set = new Set([...codigos].map(claveCodigo));
+  if (!set.size) return r;
+  const por = new Map<string, { codigo: string; descripcion: string; cantidad: number; neto: number }>();
+  for (const x of r.factura.renglones) {
+    const k = claveCodigo(x.codigo);
+    if (!set.has(k)) continue;
+    const a = por.get(k) ?? { codigo: x.codigo, descripcion: x.descripcion, cantidad: 0, neto: 0 };
+    a.cantidad += x.cantidad; a.neto = Math.round((a.neto + (Number(x.total) || 0)) * 100) / 100;
+    por.set(k, a);
+  }
+  const noLlegaron = [...por.values()];
+  if (!noLlegaron.length) return r;
+  const motivos = noLlegaron.map((n) => `NO LLEGÓ: ${n.codigo} ${n.descripcion}: ${n.cantidad} u. facturadas que no llegaron: el depósito lo sacó de la carga (${fmt(n.neto)} neto).`);
+  return { ...r, noLlegaron, motivos: [...motivos, ...r.motivos], semaforo: r.semaforo === 'ok' ? 'observaciones' : r.semaforo };
 }
 
 /** El mail a administración, listo para abrir en Gmail con un toque. */
