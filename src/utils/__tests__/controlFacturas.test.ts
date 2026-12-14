@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { analizarFacturas, compararRecepcion, conImpuestos, fmt, huellaPedido, mailPagos, mensajePagos, mismoTalle, reporteReclamo, resumenPedidos } from '../controlFacturas';
+import { analizarFacturas, compararRecepcion, conImpuestos, conNoLlego, fmt, huellaPedido, mailPagos, mensajePagos, mismoTalle, reporteReclamo, resumenPedidos } from '../controlFacturas';
 import type { Factura, Pedido, RenglonFactura } from '../controlFacturas';
 import { numero, leerFacturaId, leerPedidoExcel, leerPedidoAuto, leerPedidoId, leerTextoRemito, textoRemito } from '../lectoresFacturas';
 
@@ -139,6 +139,21 @@ describe('control de facturas contra pedidos', () => {
     expect(mailPagos(conDif.facturas[0], 'Distrinando').asunto).toMatch(/^Fac\. Distrinando - 0001-00000001 \((con diferencias|control incompleto)\)$/);
     // El día que entró la mercadería (21-nov-2026, gax), debajo de la factura.
     expect(mailPagos(r.facturas[0], 'ID', '', (id) => id, '2026-10-23').cuerpo).toMatch(/: total .*\nLa mercadería entró el 23\/10\/2026\.\n/);
+  });
+
+  it('no llegó (14-dic-2026, Distrinando 0039-00283913): facturado y remitido pero sacado de la carga → lo informa, no dice OK', () => {
+    const r = analizarFacturas([pA], [factura('1', '2026-10-05', [ren('X1', 5), ren('ROJO', 2)])]).facturas[0];
+    expect(r.semaforo).toBe('ok');
+    expect(conNoLlego(r, [])).toBe(r);
+    expect(conNoLlego(r, ['OTRO'])).toBe(r);
+    const n = conNoLlego(r, ['ROJO']);
+    expect(n.semaforo).toBe('observaciones');
+    expect(n.noLlegaron).toEqual([{ codigo: 'ROJO', descripcion: 'ROJO', cantidad: 2, neto: 120000 }]);
+    expect(n.motivos[0]).toBe('NO LLEGÓ: ROJO ROJO: 2 u. facturadas que no llegaron: el depósito lo sacó de la carga ($ 120.000,00 neto).');
+    const m = mensajePagos(n);
+    expect(m).not.toContain('✅ Coincide');
+    expect(m).toContain('- NO LLEGÓ: ROJO ROJO: 2 u.');
+    expect(mailPagos(n, 'Distrinando').asunto).toBe('Fac. Distrinando - 0001-00000001 (con diferencias)');
   });
 
   it('nota faltante (24-nov-2026, factura 0016-00006439): casi nada sale de las notas → avisa que falta la nota, no nombra la nota como «el pedido»', () => {

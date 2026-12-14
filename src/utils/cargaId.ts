@@ -918,6 +918,26 @@ export function estadoCargaFactura(r: ResultadoFactura, cargas: Record<string, C
 }
 
 /**
+ * Columna «Cargado» del detalle de la factura (14-dic-2026, gax: «acá para mí debería decir cargado»): lo que la app
+ * sumó en Shopify de cada código de esta entrega, o «no llegó» si se sacó de la carga.
+ */
+export function cargadoDe(facturaId: string, codigo: string, cargas: Record<string, CargaFamily>, noLlego: Record<string, unknown> = {}): { texto: string; tipo: 'cargado' | 'parcial' | 'nollego' | 'duda' | 'sin' } {
+  const c = cargas[`${facturaId}|${codigo}`];
+  const unidades = (x: CargaFamily) => x.detalle?.unidades ?? (x.detalle?.talles ?? []).reduce((s, t) => s + (Number(t.cantidad) || 0), 0);
+  if (c?.estado === 'cargada') return { texto: String(unidades(c)), tipo: 'cargado' };
+  if (noLlego[`${facturaId}|${codigo}`]) return { texto: 'no llegó', tipo: 'nollego' };
+  if (c?.estado === 'parcial') return { texto: `${unidades(c)} (parcial)`, tipo: 'parcial' };
+  if (c?.estado === 'dudosa') return { texto: '¿? revisar', tipo: 'duda' };
+  if (c?.estado === 'en curso') return { texto: 'cargando…', tipo: 'duda' };
+  return { texto: 'sin cargar', tipo: 'sin' };
+}
+
+/** Códigos de la entrega sacados de la carga («no llegó») y no cargados: para `conNoLlego`. */
+export function codigosNoLlego(facturaId: string, cargas: Record<string, CargaFamily>, noLlego: Record<string, unknown> = {}): string[] {
+  return Object.keys(noLlego).filter((k) => k.startsWith(`${facturaId}|`) && cargas[k]?.estado !== 'cargada').map((k) => k.slice(facturaId.length + 1));
+}
+
+/**
  * ¿La entrega va al apartado verde de cargadas? (14-nov-2026, gax: «la carga la terminé… me gustaría que aparezca como
  * ya cerrado, en un apartado en verde, como archivadas»). Sola, cuando todo está cargado (o no llegó) y no hay nada que
  * reclamar al proveedor; las observaciones (faltante, adelanto) no la dejan abierta. A mano manda lo que se eligió:

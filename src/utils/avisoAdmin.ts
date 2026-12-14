@@ -86,6 +86,8 @@ export const motivosParaAdmin = (r: ResultadoFactura) => r.motivos.filter((m) =>
 /** Observaciones: «ok», «Facturado más caro ($ …)», o la diferencia encontrada (solo informa). */
 export function observacionesPlanilla(r: ResultadoFactura): string {
   const partes: string[] = [];
+  // 14-dic-2026 (gax): facturado y remitido pero no llegó.
+  if (r.noLlegaron?.length) partes.push(`No llegó: ${r.noLlegaron.map((n) => `${n.codigo} (${n.cantidad} u.)`).join(', ')}`);
   if (r.notaFaltante) partes.push(`Sin nota de pedido (${r.unidadesSinNota} de ${r.unidades} u.)`);
   if (r.totalDifPrecio > 0) partes.push(r.precioInformativo
     ? `Con observaciones (diferencias de precio contra nota de pedido: ${pesos(r.totalDifPrecio)} de más)`
