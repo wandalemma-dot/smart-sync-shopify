@@ -131,10 +131,17 @@ describe('control de facturas contra pedidos', () => {
     const r = analizarFacturas([pA, pB], [factura('1', '2026-10-21', [ren('X1', 9)])]);
     expect(r.facturas[0].motivos.some((x) => /^(OTRA NOTA|ADELANTO|FALTANTE)/.test(x))).toBe(true);
     const { asunto, cuerpo } = mailPagos(r.facturas[0], 'ID');
-    expect(asunto).toBe('Fac. OK ID - 0001-00000001');
+    // Lo que falta entregar de la nota (ROJO de A) sí va (14-dic-2026, gax): es entrega parcial.
+    expect(asunto).toBe('Fac. OK ID - 0001-00000001 (entrega parcial)');
     expect(cuerpo).toMatch(/^Hola,\n\nFactura 0001-00000001 del 21\/10\/2026: total/);
-    expect(cuerpo).toContain('✅ Coincide con la nota de pedido: OK.');
+    expect(cuerpo).toContain('✅ Lo facturado coincide con la nota de pedido.');
+    expect(cuerpo).toMatch(/⏳ De la nota A todavía falta entregar 2 u\. en 1 artículo\(s\):\n- ROJO .*: faltan 2 u\./);
     expect(cuerpo).not.toMatch(/OTRA NOTA|ADELANTO|FALTANTE/);
+    // Si llegó todo lo de la nota, sigue siendo «OK» a secas.
+    const todo = analizarFacturas([pA], [factura('2', '2026-10-05', [ren('X1', 5), ren('ROJO', 2)])]);
+    expect(mailPagos(todo.facturas[0], 'ID').asunto).toBe('Fac. OK ID - 0001-00000002');
+    expect(mailPagos(todo.facturas[0], 'ID').cuerpo).toContain('✅ Coincide con la nota de pedido: OK.');
+    expect(mailPagos(todo.facturas[0], 'ID').cuerpo).not.toContain('todavía falta entregar');
     const conDif = analizarFacturas([pA], [factura('1', '2026-10-05', [ren('ZZ9', 1)])]);
     expect(mailPagos(conDif.facturas[0], 'Distrinando').asunto).toMatch(/^Fac\. Distrinando - 0001-00000001 \((con diferencias|control incompleto)\)$/);
     // El día que entró la mercadería (21-nov-2026, gax), debajo de la factura.
@@ -154,6 +161,22 @@ describe('control de facturas contra pedidos', () => {
     expect(m).not.toContain('✅ Coincide');
     expect(m).toContain('- NO LLEGÓ: ROJO ROJO: 2 u.');
     expect(mailPagos(n, 'Distrinando').asunto).toBe('Fac. Distrinando - 0001-00000001 (con diferencias)');
+  });
+
+  it('llegó una parte (14-dic-2026, gax: «cuando uno pone las cantidades ahí escriba»): se cargó menos que el remito → lo informa', () => {
+    const r = analizarFacturas([pA], [factura('1', '2026-10-05', [ren('X1', 5), ren('ROJO', 2)])]).facturas[0];
+    const n = conNoLlego(r, [], [{ codigo: 'ROJO', faltan: { talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 } }]);
+    expect(n.semaforo).toBe('observaciones');
+    expect(n.noLlegaron).toEqual([{ codigo: 'ROJO', descripcion: 'ROJO', cantidad: 1, neto: 60000, talles: 'XL ×1' }]);
+    expect(n.motivos[0]).toBe('NO LLEGÓ: ROJO ROJO: 1 u. no llegaron (XL ×1): el depósito cargó menos de lo que dice el remito ($ 60.000,00 neto).');
+    expect(mensajePagos(n)).toContain('- NO LLEGÓ: ROJO ROJO: 1 u.');
+    // Packs de iD: la factura cuenta packs (2 de 6 = 12 u.), la carga unidades.
+    const p = conNoLlego(r, [], [{ codigo: 'ROJO', faltan: { talles: [{ talle: '1', cantidad: 3 }], unidades: 3, pack: 6 } }]);
+    expect(p.noLlegaron?.[0].neto).toBe(30000);
+    // Sacado de la carga manda sobre la parte; lo ya informado no se repite.
+    expect(conNoLlego(r, ['ROJO'], [{ codigo: 'ROJO', faltan: { talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 } }]).noLlegaron?.[0].cantidad).toBe(2);
+    expect(conNoLlego(n, [], [{ codigo: 'ROJO', faltan: { talles: [{ talle: 'XL', cantidad: 1 }], unidades: 1 } }])).toBe(n);
+    expect(conNoLlego(r, [], [{ codigo: 'ROJO', faltan: { talles: [], unidades: 0 } }])).toBe(r);
   });
 
   it('nota faltante (24-nov-2026, factura 0016-00006439): casi nada sale de las notas → avisa que falta la nota, no nombra la nota como «el pedido»', () => {

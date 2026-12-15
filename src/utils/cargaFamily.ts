@@ -122,12 +122,32 @@ export interface EstadoCarga {
   /** Variantes y stock en FAMILYARG de los productos que pueden recibir stock. */
   productos: Record<string, ProductoCarga>;
 }
+/**
+ * Lo que llegó de menos (14-dic-2026, gax: «que no se cancele todo el producto, sino que cuando uno pone las cantidades
+ * ahí escriba»): en la carga se escribió menos de lo que dice el remito. `talles` = talle → unidades que faltaron;
+ * `unidades` = cuánto falta en total (lo de menos menos lo que llegó de más en otro talle); `pack` = iD, unidades por
+ * pack (las cantidades ya son unidades).
+ */
+export interface FaltaCarga { talles: { talle: string; cantidad: number }[]; unidades: number; pack?: number }
+
+/** Lo que llegó de menos de un artículo de la carga, según lo escrito contra el remito (null = llegó todo). */
+export function faltaDeItem(it: Pick<ItemCarga, 'talles' | 'pack'> | undefined): FaltaCarga | null {
+  const ts = it?.talles ?? [];
+  const unidades = ts.reduce((s, t) => s + (t.original - t.cantidad), 0);
+  const talles = ts.filter((t) => t.cantidad < t.original).map((t) => ({ talle: t.talle, cantidad: t.original - t.cantidad }));
+  if (unidades <= 0 || !talles.length) return null;
+  const pack = it?.pack && !it.pack.error && it.pack.unidades > 1 ? { pack: it.pack.unidades } : {};
+  return { talles, unidades, ...pack };
+}
+
 /** Marca guardada en la base por entrega y artículo. */
 export interface CargaFamily {
   estado: 'en curso' | 'cargada' | 'parcial' | 'dudosa';
   fecha: string;
   firma: string;
-  detalle?: { accion?: 'alta' | 'reposicion'; productoId?: string; titulo?: string; unidades?: number; mensaje?: string; talles?: { talle: string; cantidad: number }[]; pasadas?: VentaPasada[] };
+  detalle?: { accion?: 'alta' | 'reposicion'; productoId?: string; titulo?: string; unidades?: number; mensaje?: string; talles?: { talle: string; cantidad: number }[]; pasadas?: VentaPasada[]; faltan?: FaltaCarga;
+    /** La carga anotó lo que faltó contra el remito (14-dic-2026): `faltan` vacío = llegó todo. */
+    controlada?: boolean };
   /** Ya quedó anotada en el registro de cargas. */
   registrado?: boolean;
 }
@@ -773,28 +793,35 @@ export const FAMILY: Marketplace = {
  * Arma la vista previa de la carga de una entrega. No escribe nada.
  * `cargas` son las marcas guardadas (de todas las entregas), leídas recién de la base.
  */
-export function planCargaFamily(r: ResultadoFamily, estado: EstadoCarga, cargas: Record<string, CargaFamily>, m: Marketplace = FAMILY): PlanCarga {
+export function planCargaFamily(r: ResultadoFamily, estado: EstadoCarga, cargas: Record<string, CargaFamily>, m: Marketplace = FAMILY,
+  cantidades: Record<string, Record<string, number>> = {}): PlanCarga {
   const e = r.entrega;
   const avisos: string[] = [];
   if (!estado.posId) avisos.push('No encontré el canal «Point of Sale»: los nuevos se crean activos, pero sin publicar en ningún canal.');
-  const items = e.renglones.map((ren): ItemCarga => {
-    const fila = r.filas.find((f) => f.codigo === ren.codigo);
-    const firma = firmaCarga(e.fecha, ren);
+  const items = e.renglones.map((ren0): ItemCarga => {
+    const fila = r.filas.find((f) => f.codigo === ren0.codigo);
+    // La firma «una sola vez» es la del remito/planilla, no lo escrito a mano.
+    const firma = firmaCarga(e.fecha, ren0);
+    const escritas = cantidades[ren0.codigo];
+    const ren = conCantidadesEscritas(ren0, escritas);
+    const talles = tallesEditables(ren0, escritas);
     const base = { codigo: ren.codigo, descripcion: ren.descripcion, unidades: ren.cantidad, firma };
     const bloqueado = (motivo: string): ItemCarga => ({ ...base, estado: 'bloqueado', motivo, opciones: [] });
     const carga = cargas[`${e.id}|${ren.codigo}`];
     if (carga) return { ...base, estado: 'cargado', motivo: textoCarga(carga), opciones: [], carga };
     const otra = Object.entries(cargas).find(([k, c]) => !k.startsWith(`${e.id}|`) && c.firma === firma);
     if (otra) return bloqueado(`Esta misma mercadería (mismo día, código y talles) ya se cargó desde otra entrega (${textoCarga(otra[1])}). Si de verdad es otra entrega, cargala a mano.`);
-    if (!(ren.cantidad > 0)) return bloqueado('No tiene cantidades.');
+    if (!(ren0.cantidad > 0)) return bloqueado('No tiene cantidades.');
+    // Todo en 0 a mano: no se carga, pero el casillero sigue para corregirlo.
+    if (!(ren.cantidad > 0)) return { ...bloqueado('Escribiste 0 en todo: no se carga. Si no llegó, usá «Sacar de la carga (no llegó)».'), talles };
     if (fila?.sumaMal) return bloqueado('Los talles no suman el TOTAL de la planilla: corregí la planilla primero.');
     if (!codigoBuscable(ren.codigo)) return bloqueado('El código tiene caracteres que no puedo buscar en Shopify: cargalo a mano.');
 
     const ids = estado.porCodigo[ren.codigo] ?? [];
     if (ids.length) {
       const opciones = ids.map((id) => opcionReposicion(ren, estado.productos[id], fila, null, m));
-      if (ids.length === 1) return opciones[0].bloqueo ? bloqueado(opciones[0].bloqueo) : { ...base, estado: 'listo', motivo: '', opciones };
-      return { ...base, estado: 'elegir', motivo: `El código está en ${ids.length} productos de Shopify: elegí en cuál sumar el stock.`, opciones: [NO_CARGAR, ...opciones] };
+      if (ids.length === 1) return opciones[0].bloqueo ? bloqueado(opciones[0].bloqueo) : { ...base, estado: 'listo', motivo: '', opciones, talles };
+      return { ...base, estado: 'elegir', motivo: `El código está en ${ids.length} productos de Shopify: elegí en cuál sumar el stock.`, opciones: [NO_CARGAR, ...opciones], talles };
     }
     const alta = m.alta(ren);
     const parecidos = m.consultaNombre ? candidatosPorNombre(ren.descripcion, estado.familia).slice(0, 4) : [];
@@ -802,12 +829,35 @@ export function planCargaFamily(r: ResultadoFamily, estado: EstadoCarga, cargas:
       return {
         ...base, estado: 'elegir',
         motivo: `No hay ningún producto con este código, pero ${parecidos.length === 1 ? 'hay uno parecido' : `hay ${parecidos.length} parecidos`} (puede ser el mismo, cargado sin SKU). Elegí si es ese o si se crea nuevo.`,
-        opciones: [NO_CARGAR, ...parecidos.map((c) => opcionReposicion(ren, estado.productos[c.id], fila, c.motivo, m)), alta],
+        opciones: [NO_CARGAR, ...parecidos.map((c) => opcionReposicion(ren, estado.productos[c.id], fila, c.motivo, m)), alta], talles,
       };
     }
-    return alta.bloqueo ? bloqueado(alta.bloqueo) : { ...base, estado: 'listo', motivo: '', opciones: [alta] };
+    return alta.bloqueo ? bloqueado(alta.bloqueo) : { ...base, estado: 'listo', motivo: '', opciones: [alta], talles };
   });
   return { entregaId: e.id, locationId: estado.locationId, posId: estado.posId, items, avisos, sucursal: m.sucursal };
+}
+
+/** Sin talles en el papel: el casillero de la carga va como «u.» (como en el mail de lo que no llegó). */
+export const SIN_TALLE = 'u.';
+
+/**
+ * Marketplaces (14-dic-2026, gax: «si no se carga lo mismo que dice el remito, quiere decir que entró menos
+ * mercadería»): lo escrito a mano en la carga reemplaza lo del remito/planilla. Los talles en 0 no se cargan.
+ */
+export function conCantidadesEscritas(ren: RenglonFamily, escritas?: Record<string, number>): RenglonFamily {
+  if (!escritas) return ren;
+  if (!ren.talles.length) {
+    const n = escritas[SIN_TALLE];
+    return n === undefined ? ren : { ...ren, cantidad: n };
+  }
+  const talles = ren.talles.map((t) => ({ ...t, cantidad: escritas[t.talle] ?? t.cantidad })).filter((t) => t.cantidad > 0);
+  return { ...ren, talles, cantidad: talles.reduce((s, t) => s + t.cantidad, 0) };
+}
+
+/** Casilleros de la carga: por talle (o «u.» sin talles), con lo del remito/planilla como `original`. */
+function tallesEditables(ren: RenglonFamily, escritas?: Record<string, number>): NonNullable<ItemCarga['talles']> {
+  const pares = ren.talles.length ? ren.talles : [{ talle: SIN_TALLE, cantidad: ren.cantidad }];
+  return pares.map((t) => ({ talle: t.talle, original: t.cantidad, cantidad: escritas?.[t.talle] ?? t.cantidad }));
 }
 
 /**
@@ -964,7 +1014,7 @@ export interface DetalleResultado {
   pasadas: VentaPasada[];
   notas: string[];
 }
-export interface ResultadoCarga { codigo: string; estado: 'cargada' | 'parcial' | 'dudosa' | 'error' | 'saltado'; mensaje: string; productoId?: string; detalle?: DetalleResultado }
+export interface ResultadoCarga { codigo: string; estado: 'cargada' | 'parcial' | 'dudosa' | 'error' | 'saltado'; mensaje: string; productoId?: string; detalle?: DetalleResultado; /** Llegó de menos (lo escrito contra el remito). */ faltan?: FaltaCarga }
 /** talles: lo mandado a Shopify por talle, sin lo que Shopify rechazó (para el registro de cargas). */
 type Paso = { estado: 'cargada' | 'parcial' | 'dudosa' | 'error'; mensaje: string; productoId?: string; titulo?: string; unidades?: number; talles?: { talle: string; cantidad: number }[]; sumados?: TalleSumado[]; extra?: string };
 
@@ -1423,29 +1473,32 @@ export async function ejecutarCargaFamily(plan: PlanCarga, elecciones: Eleccione
           : hechas.length < pasos.length || hechas.some((p) => p.paso.estado === 'parcial') ? 'parcial' : 'cargada';
         const mensaje = pasos.map((p) => `${p.x.color}: ${p.paso.mensaje}`).join(' ').slice(0, 600);
         const talles = hechas.map((p) => ({ talle: p.x.color ?? '', cantidad: p.paso.unidades ?? (p.paso.talles ?? []).reduce((s, t) => s + t.cantidad, 0) }));
-        try { await deps.terminar(codigo, estado, { accion: tipoGrupo, titulo: tituloGrupo, unidades: talles.reduce((s, t) => s + t.cantidad, 0), mensaje, talles } as CargaFamily['detalle']); }
+        const falta = faltaDeItem(plan.items.find((it) => it.codigo === codigo));
+        try { await deps.terminar(codigo, estado, { accion: tipoGrupo, titulo: tituloGrupo, unidades: talles.reduce((s, t) => s + t.cantidad, 0), mensaje, talles, controlada: true, ...(falta ? { faltan: falta } : {}) } as CargaFamily['detalle']); }
         catch { nota = ' (No pude anotar el resultado en la base: NO lo vuelvas a cargar.)'; }
         if (hechas.length < pasos.length) nota += ' Algún color no se cargó y la marca quedó puesta: cargá a mano los que faltan.';
       }
       for (const p of pasos) {
         if (nota) p.hecho.notas.push(nota.trim());
-        out.push({ codigo, estado: p.paso.estado, mensaje: `${p.x.color}: ${p.paso.mensaje}${nota}`, ...(p.paso.productoId ? { productoId: p.paso.productoId } : {}), detalle: p.hecho });
+        const falta = hechas.length ? faltaDeItem(plan.items.find((it) => it.codigo === codigo)) : null;
+        out.push({ codigo, estado: p.paso.estado, mensaje: `${p.x.color}: ${p.paso.mensaje}${nota}`, ...(p.paso.productoId ? { productoId: p.paso.productoId } : {}), detalle: p.hecho, ...(falta && p === pasos[0] ? { faltan: falta } : {}) });
       }
       continue;
     }
     const { accion } = grupo[0];
     const { paso, renombrado, precioOk } = await ejecutarAccion(codigo, accion, plan, deps);
     let mensaje = paso.mensaje;
+    const falta = paso.estado === 'error' ? null : faltaDeItem(plan.items.find((it) => it.codigo === codigo));
     if (paso.estado === 'error') {
       // Shopify no escribió nada: se libera la marca para poder volver a armar la carga.
       try { await deps.liberar(codigo); } catch { mensaje += ' (No pude liberar la marca: liberala a mano después de revisar.)'; }
     } else {
-      try { await deps.terminar(codigo, paso.estado, { accion: accion.tipo, productoId: paso.productoId, titulo: paso.titulo ?? accion.titulo, unidades: paso.unidades, mensaje: paso.mensaje.slice(0, 600), ...(paso.talles ? { talles: paso.talles } : {}) }); }
+      try { await deps.terminar(codigo, paso.estado, { accion: accion.tipo, productoId: paso.productoId, titulo: paso.titulo ?? accion.titulo, unidades: paso.unidades, mensaje: paso.mensaje.slice(0, 600), ...(paso.talles ? { talles: paso.talles } : {}), controlada: true, ...(falta ? { faltan: falta } : {}) }); }
       catch { mensaje += ' (No pude anotar el resultado en la base: NO lo vuelvas a cargar.)'; }
     }
     const hecho = detalleDe(accion, paso, renombrado, precioOk);
     if (mensaje !== paso.mensaje) hecho.notas.push(mensaje.slice(paso.mensaje.length).trim());
-    out.push({ codigo, estado: paso.estado, mensaje, ...(paso.productoId ? { productoId: paso.productoId } : {}), detalle: hecho });
+    out.push({ codigo, estado: paso.estado, mensaje, ...(paso.productoId ? { productoId: paso.productoId } : {}), detalle: hecho, ...(falta ? { faltan: falta } : {}) });
     if (accion.tipo === 'reposicion' && accion.mover?.length) {
       if (paso.estado === 'cargada') mover.push({ codigo, ventas: accion.mover });
       else if (paso.estado !== 'error') {

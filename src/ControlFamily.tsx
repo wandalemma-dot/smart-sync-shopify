@@ -20,7 +20,7 @@
 // El empleado escribe los talles que entraron en «👟 Talles que entraron» (TallesServant.tsx);
 // sin talles no se carga. Stock en «HINDISTRI S.R.L (SERVANT)» (utils/servant.ts).
 // ============================================================================
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { costoUllua, entregaDeDocumentoUllua, ULLUA, type DocumentoUllua } from './utils/ullua';
 import { entregaDeRemitoReef, leerListaReef, marketplaceReef, remitoReefDeExcel, type ListaReef, type RemitoReef } from './utils/reef';
 import { entregaDeRemitoServant, SERVANT, sinTalles, type RemitoServant } from './utils/servant';
@@ -36,7 +36,7 @@ import {
 } from './utils/controlFamily';
 import {
   cargasDeEntrega, ejecutarCargaFamily, estadoShopifyEntrega, FAMILY, leerEstadoCarga, planCargaFamily, resumenCarga, textoCarga,
-  type CargaFamily, type EleccionesCarga, type Marketplace, type PlanCarga, type ResultadoCarga,
+  type CargaFamily, type EleccionesCarga, type EstadoCarga, type Marketplace, type PlanCarga, type ResultadoCarga,
   avisoLiberar,
 } from './utils/cargaFamily';
 import { ResultadosCarga } from './ResultadosCarga';
@@ -45,7 +45,7 @@ import { shopifyGraphQL } from './utils/shopify';
 import {
   adjuntarATrello, anotarEnPlanilla, apiControl, archivosFamily, botonChico, crearEnTrello, listasDeTrello, botonPrincipal, enlace, fechaAr, hoy, inputSt, leerFotos, mensaje, slug, td, th,
 } from './utils/entregasUi';
-import { conCargasAnteriores, fechaIngreso, filaPlanillaFamily, resultadosGuardados, textoAvisoAdminFamily } from './utils/avisoAdmin';
+import { conCargasAnteriores, fechaIngreso, filaPlanillaFamily, noLlegoFamily, resultadosGuardados, textoAvisoAdminFamily } from './utils/avisoAdmin';
 import { enlacesMail, type MailsAviso } from './utils/avisoPrecio';
 import { AvisoMail } from './AvisoMail';
 import { listaFinalizado } from './utils/listasTrello';
@@ -161,6 +161,8 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
   const [aMano, setAMano] = useState<string | null>(null);
   const [cargas, setCargas] = useState<Record<string, CargaFamily>>({});
   const [armado, setArmado] = useState<PlanCarga | null>(null);
+  /** Lo leído al armar la carga, para rearmarla al escribir una cantidad sin volver a leer Shopify. */
+  const baseCarga = useRef<{ r: ResultadoFamily; estado: EstadoCarga; cargas: Record<string, CargaFamily>; cantidades: Record<string, Record<string, number>> } | null>(null);
   // Archivos subidos en esta pantalla, por entrega, para adjuntarlos a la tarjeta de Trello (no se guardan en la base).
   const [archivos, setArchivos] = useState<Record<string, { planilla: File[]; remito: File[] }>>({});
   const [enTrello, setEnTrello] = useState<Record<string, string>>({});
@@ -308,10 +310,22 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
       const d = await api();
       const estado = await leerEstadoCarga(r.entrega.renglones, shopifyGraphQL, cfg.m);
       setCargas(d.cargas ?? {});
+      baseCarga.current = { r, estado, cargas: d.cargas ?? {}, cantidades: {} };
       setArmado(planCargaFamily(r, estado, d.cargas ?? {}, cfg.m));
       setAbierta(r.entrega.id);
     } catch (e) { setAvisos([`No pude armar la carga: ${mensaje(e)} No se cargó nada.`]); }
     finally { setOcupado(''); }
+  }
+
+  /**
+   * Cantidad escrita a mano en la carga (14-dic-2026, gax: «si no se carga lo mismo que dice el remito, quiere decir
+   * que entró menos mercadería»). Rearma la vista previa con lo de Shopify ya leído; lo de menos va al mail y la planilla.
+   */
+  function cantidadCarga(codigo: string, talle: string, n: number) {
+    const b = baseCarga.current;
+    if (!b) return;
+    b.cantidades = { ...b.cantidades, [codigo]: { ...(b.cantidades[codigo] ?? {}), [talle]: n } };
+    setArmado(planCargaFamily(b.r, b.estado, b.cargas, cfg.m, b.cantidades));
   }
 
   async function confirmarCarga(plan: PlanCarga, elecciones: EleccionesCarga) {
@@ -341,8 +355,9 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
       setResultadoCarga(resultados);
       setArmado(null);
       const algo = resultados.some((x) => x.estado === 'cargada' || x.estado === 'parcial' || (x.detalle?.sumados.length ?? 0) > 0);
-      if (algo && entrega) setAvisoAdmin(mailAdmin(entrega, conCargasAnteriores(eid, resultados, cargas)));
-      if (algo && entrega && !yaAnotada) setAvisos([await anotarFamily(entrega), ...await tarjetaFamily(entrega)]);
+      const todas = conCargasAnteriores(eid, resultados, cargas);
+      if (algo && entrega) setAvisoAdmin(mailAdmin(entrega, todas));
+      if (algo && entrega && !yaAnotada) setAvisos([await anotarFamily(entrega, todas), ...await tarjetaFamily(entrega)]);
     } catch (e) { setAvisos([`La carga se cortó: ${mensaje(e)} Revisá en Shopify qué quedó cargado antes de volver a intentar.`]); }
     finally { setOcupado(''); await recargar(); }
   }
@@ -363,7 +378,7 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
    * Fila en la planilla «CONTROL INGRESO MERCADERIA» (16-nov-2026, gax: «lo de Family igual se sube al Excel?»,
    * con captura de cómo la anotaban a mano). Si el remito ya está anotado, la planilla no la repite.
    */
-  async function anotarFamily(r: ResultadoFamily): Promise<string> {
+  async function anotarFamily(r: ResultadoFamily, cargados: ResultadoCarga[]): Promise<string> {
     // Ullua: el número sale del papel de la entrega (remito, o factura con el remito que menciona).
     const doc = r.entrega.documento;
     const factura = doc?.tipo === 'factura' ? doc.numero.trim() : '';
@@ -372,7 +387,7 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
     const que = factura ? `la factura ${factura}` : `el remito ${remito}`;
     const hoyAr = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
     try {
-      const a = await anotarEnPlanilla(filaPlanillaFamily({ fecha: fechaIngreso(r.entrega, r.remito).fecha, remito, hoy: hoyAr, proveedor: cfg.planilla, factura, monto: doc?.total ?? null }));
+      const a = await anotarEnPlanilla(filaPlanillaFamily({ fecha: fechaIngreso(r.entrega, r.remito).fecha, remito, hoy: hoyAr, proveedor: cfg.planilla, factura, monto: doc?.total ?? null, noLlego: noLlegoFamily(r, cargados) }));
       if (a.sinPlanilla) return 'Planilla de ingreso: todavía no está conectada (ver «Planilla de ingreso» en Notas de pedido de iD o Distrinando).';
       if (a.yaEstaba) return `Planilla de ingreso: ${que} ya estaba anotado${a.fila ? ` (fila ${a.fila})` : ''}.`;
       return `Planilla de ingreso: agregué ${que} de ${nombre}${a.fila ? ` en la fila ${a.fila}` : ''}.`;
@@ -504,7 +519,7 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
         cargas={deEntrega} cerrada={completa} cerradaAMano={manual === 'cerrada'} onArchivar={(estado) => archivar(r, estado)}
         mail={mail && { ...mail, gmail: enlacesMail(mailsAdmin, mail.asunto, mail.cuerpo).gmail, para: mailsAdmin.para }}
         plan={armado?.entregaId === r.entrega.id ? armado : null}
-        onArmar={() => armarCarga(r)} onConfirmar={(el) => armado && confirmarCarga(armado, el)} onCancelarCarga={() => setArmado(null)}
+        onArmar={() => armarCarga(r)} onConfirmar={(el) => armado && confirmarCarga(armado, el)} onCancelarCarga={() => setArmado(null)} onCantidad={cantidadCarga}
         onLiberar={(codigo, c) => liberarCarga(r.entrega.id, codigo, c)}
         onAbrir={() => setAbierta(abierta === r.entrega.id ? null : r.entrega.id)}
         onFotos={async (f) => { guardarArchivos(r.entrega.id, [], f); const m = await remitoDeFotos(r.entrega.id, f); await recargar(); setAvisos([m]); }}
@@ -573,13 +588,15 @@ function estadoFila(f: FilaFamily, sinRemito = false): [string, string] {
   return ['✅', '#34d399'];
 }
 
-function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, cerrada, cerradaAMano, onArchivar, mail, plan, onArmar, onConfirmar, onCancelarCarga, onLiberar, onAbrir, onFotos, enTrello, onTrello, onGuardarRemito, onBorrarRemito, onGuardarEntrega, onFecha, onIngreso, onConsultar, onBorrar }: {
+function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, cerrada, cerradaAMano, onArchivar, mail, plan, onArmar, onConfirmar, onCancelarCarga, onCantidad, onLiberar, onAbrir, onFotos, enTrello, onTrello, onGuardarRemito, onBorrarRemito, onGuardarEntrega, onFecha, onIngreso, onConsultar, onBorrar }: {
   cfg: Config; r: ResultadoFamily; abierta: boolean; ocupado: boolean; cargas: Record<string, CargaFamily>; plan: PlanCarga | null;
   /** En el apartado de cargadas y cerradas (toda cargada, o cerrada a mano). */
   cerrada: boolean; cerradaAMano: boolean; onArchivar: (estado: 'cerrada' | 'abierta') => void;
   /** Mail a administración con lo ya cargado (null si todavía no se cargó nada). */
   mail: { asunto: string; cuerpo: string; gmail: string; para: string[] } | null;
   onArmar: () => void; onConfirmar: (e: EleccionesCarga) => void; onCancelarCarga: () => void; onLiberar: (codigo: string, c: CargaFamily) => void;
+  /** Cantidad escrita a mano en la vista previa de la carga. */
+  onCantidad: (codigo: string, talle: string, n: number) => void;
   onAbrir: () => void; onFotos: (f: File[]) => void;
   enTrello: string; onTrello: (que: 'planilla' | 'remito', f: File[]) => void;
   onGuardarRemito: (r: Remito) => Promise<boolean>; onBorrarRemito: () => void; onGuardarEntrega: (e: EntregaFamily) => Promise<boolean>;
@@ -685,7 +702,7 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, cerrada, cerradaAMano
           <button style={{ ...botonChico, padding: '1px 7px' }} disabled={ocupado} onClick={() => onLiberar(codigo, c)}>🔓 Ya lo revisé: liberar</button>
         </div>)}
       </div>}
-      {plan && <PanelCarga plan={plan} ocupado={ocupado} onConfirmar={onConfirmar} onCancelar={onCancelarCarga} sucursal={cfg.m.sucursal}
+      {plan && <PanelCarga plan={plan} ocupado={ocupado} onConfirmar={onConfirmar} onCancelar={onCancelarCarga} sucursal={cfg.m.sucursal} onCantidad={onCantidad}
         explicacion={servant
           ? 'Los nuevos se crean activos y solo en Point of Sale, con SKU y código de barras como los lee el escáner (SV0200%41), el costo lista − 15% y la venta terminada en 990 con 49% de margen (la podés cambiar). La reposición se SUMA a lo que hay. Los precios de lo que ya existe no se tocan.'
           : cfg.reef

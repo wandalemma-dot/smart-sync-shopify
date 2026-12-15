@@ -183,6 +183,29 @@ describe('Family: entregas sin factura (11-nov-2026)', () => {
   });
 });
 
+describe('Llegó de menos (14-dic-2026, gax): la marca guarda lo que faltó', () => {
+  it('guarda faltan limpio y lo ignora si no falta nada', async () => {
+    const { fn } = memoria();
+    const c = { proveedor: 'target', entregaId: 'F-TARGET-0003-00172534', codigo: '60028' };
+    await aplicar(fn, { ...c, accion: 'reservarCarga', firma: 'x', detalle: { accion: 'alta', titulo: 'Gorra' } });
+    await aplicar(fn, { ...c, accion: 'terminarCarga', estado: 'cargada', detalle: { unidades: 15, faltan: { talles: [{ talle: 'u.', cantidad: 1, otro: 'x' }], unidades: 1, pack: 1, extra: 'y' } } });
+    expect((await leerTodo(fn, 'target')).cargas[`${c.entregaId}|60028`].detalle).toEqual({ accion: 'alta', titulo: 'Gorra', unidades: 15, faltan: { talles: [{ talle: 'u.', cantidad: 1 }], unidades: 1 } });
+    const d = { ...c, codigo: '60029' };
+    await aplicar(fn, { ...d, accion: 'reservarCarga', firma: 'y', detalle: {} });
+    await aplicar(fn, { ...d, accion: 'terminarCarga', estado: 'cargada', detalle: { unidades: 2, faltan: { talles: [], unidades: 0 } } });
+    expect((await leerTodo(fn, 'target')).cargas[`${c.entregaId}|60029`].detalle).toEqual({ unidades: 2 });
+    // La carga nueva anota que ya controló (solo true; cualquier otra cosa se descarta), también en marketplaces.
+    const e = { proveedor: 'ullua', entregaId: 'E1', codigo: '580580C' };
+    await aplicar(fn, { ...e, accion: 'reservarCarga', firma: 'z', detalle: {} });
+    await aplicar(fn, { ...e, accion: 'terminarCarga', estado: 'cargada', detalle: { unidades: 7, controlada: true } });
+    expect((await leerTodo(fn, 'ullua')).cargas['E1|580580C'].detalle).toEqual({ unidades: 7, controlada: true });
+    const g = { ...e, codigo: '580581C' };
+    await aplicar(fn, { ...g, accion: 'reservarCarga', firma: 'w', detalle: {} });
+    await aplicar(fn, { ...g, accion: 'terminarCarga', estado: 'cargada', detalle: { unidades: 7, controlada: 'si' } });
+    expect((await leerTodo(fn, 'ullua')).cargas['E1|580581C'].detalle).toEqual({ unidades: 7 });
+  });
+});
+
 describe('Ventas de iD pasadas a Martínez: el listado no se borra (10-dic-2026, gax)', () => {
   it('se suman en la marca y sobreviven a liberarla y volver a cargar', async () => {
     const { fn } = memoria();

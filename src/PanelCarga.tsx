@@ -214,7 +214,7 @@ function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onT
             <span style={{ opacity: 0.8 }}>Llegó para cargar{it.pack && it.pack.unidades > 1 ? ' (en unidades)' : ''}:</span>
             {it.talles.map((t) => <span key={t.talle} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
               {t.yaCargado ? <YaCargado talle={t.talle} y={t.yaCargado} />
-                : <CantidadTalle talle={t.talle} cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} />}
+                : <CantidadTalle talle={t.talle} sinTalle={t.talle === 'u.'} cantidad={t.cantidad} original={t.original} disabled={ocupado} onCambio={(n) => onCantidad(t.talle, n)} />}
             </span>)}
           </div>}
         {onPack && !it.pack && !packAbierto && <div style={{ marginTop: 2 }}><button style={{ ...enlace, fontSize: '0.8rem', opacity: 0.85 }} disabled={ocupado}

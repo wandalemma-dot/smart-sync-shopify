@@ -5,7 +5,7 @@
 // escrito y la persona lo manda. El destinatario se guarda en la base (cf:config), nunca en el código.
 import { pesos } from './avisoPrecio';
 import type { CargaFamily, ResultadoCarga } from './cargaFamily';
-import { claveCodigo, diferenciasInformativas, motivoInformativo, type ResultadoFactura } from './controlFacturas';
+import { claveCodigo, diferenciasInformativas, lineasPendienteNota, motivoInformativo, type ResultadoFactura } from './controlFacturas';
 import type { ResultadoFamily } from './controlFamily';
 
 /** 2026-11-10 → 10/11/26, como la planilla. */
@@ -87,7 +87,7 @@ export const motivosParaAdmin = (r: ResultadoFactura) => r.motivos.filter((m) =>
 export function observacionesPlanilla(r: ResultadoFactura): string {
   const partes: string[] = [];
   // 14-dic-2026 (gax): facturado y remitido pero no llegó.
-  if (r.noLlegaron?.length) partes.push(`No llegó: ${r.noLlegaron.map((n) => `${n.codigo} (${n.cantidad} u.)`).join(', ')}`);
+  if (r.noLlegaron?.length) partes.push(`No llegó: ${r.noLlegaron.map((n) => `${n.codigo}${n.talles && n.talles !== `×${n.cantidad}` ? ` ${n.talles}` : ''} (${n.cantidad} u.)`).join(', ')}`);
   if (r.notaFaltante) partes.push(`Sin nota de pedido (${r.unidadesSinNota} de ${r.unidades} u.)`);
   if (r.totalDifPrecio > 0) partes.push(r.precioInformativo
     ? `Con observaciones (diferencias de precio contra nota de pedido: ${pesos(r.totalDifPrecio)} de más)`
@@ -106,6 +106,8 @@ export interface DatosAvisoAdmin {
   hoy: string;
   /** Día que entró la mercadería (AAAA-MM-DD); sin dato, la fecha de la factura. */
   ingreso?: string;
+  /** Nombre de cada nota de pedido («N° 00002754»), para decir qué falta entregar. */
+  nombrePedido?: (id: string) => string;
 }
 
 function lineasCarga(resultados: ResultadoCarga[], sucursal: string): { lineas: string[]; sumadas: number; pasadas: number; revisar: string[] } {
@@ -147,7 +149,9 @@ export function textoAvisoAdmin(entrada: DatosAvisoAdmin): { asunto: string; cue
   // Las dos fechas (21-nov-2026, gax): el día que entró la mercadería y el día que se cargó en stock.
   const ok = observacionesPlanilla(o.r) === 'ok';
   const corto = o.prov === 'distrinando' ? 'Distrinando' : o.prov === 'target' ? 'Target' : 'ID';
-  const asunto = `Fac. ${ok ? 'OK ' : ''}${corto} - ${f.numero}${ok ? '' : o.r.notaFaltante ? ' (sin nota de pedido)' : ' (con diferencias)'}`;
+  // Lo que falta entregar de la nota (14-dic-2026, gax: «no marca la diferencia de entrega»): solo informa.
+  const pendiente = lineasPendienteNota(o.r, o.nombrePedido);
+  const asunto = `Fac. ${ok ? 'OK ' : ''}${corto} - ${f.numero}${ok ? pendiente.length ? ' (entrega parcial)' : '' : o.r.notaFaltante ? ' (sin nota de pedido)' : ' (con diferencias)'}`;
   const remito = o.r.remito?.numero || f.remito;
   const datos = [`de ${proveedor}`, `del ${fechaCorta(f.fecha)}`, f.total ? `por ${pesos(f.total)}` : '', remito ? `(remito ${remito})` : ''].filter(Boolean).join(' ');
   const entro = o.ingreso || '';
@@ -156,11 +160,12 @@ export function textoAvisoAdmin(entrada: DatosAvisoAdmin): { asunto: string; cue
   const cargado = `Se cargaron ${c.sumadas} u. en ${o.sucursal}${c.pasadas ? `, ${c.pasadas} de ellas para ventas de iD que pasaron a ${o.sucursal}` : ''}.`;
   const cabeza = ['Hola,', '',
     `Les informo que llegó y se cargó en stock la mercadería de la factura ${f.numero} ${datos}.`, ...cuando, '',
-    ...(ok ? ['La factura coincide con la nota de pedido: OK.']
+    ...(ok ? [pendiente.length ? 'La factura coincide con la nota de pedido.' : 'La factura coincide con la nota de pedido: OK.']
       : o.r.notaFaltante
         ? [`No encontramos la nota de pedido de esta factura: ${o.r.unidadesSinNota} de ${o.r.unidades} u. no están en ninguna nota cargada. Puede faltar cargarla o puede ser un pedido que no es nuestro; lo estamos revisando.`,
           ...diferenciasInformativas(motivosParaAdmin(o.r).filter((m) => !/^NOTA FALTANTE:/.test(m)))]
         : ['La factura no coincide con la nota de pedido. Esto es lo que se encontró:', ...diferenciasInformativas(motivosParaAdmin(o.r))]),
+    ...(pendiente.length ? ['', ...pendiente] : []),
     '', cargado];
   const pie = c.revisar.length ? ['', 'Para revisar:', ...c.revisar] : [];
   // Los enlaces de mail tienen un largo máximo: el detalle por artículo se corta con aviso.
@@ -187,7 +192,8 @@ export function resultadosGuardados(facturaId: string, cargas: Record<string, Ca
     const sumados = talles.length ? talles.map((t) => ({ talle: t.talle, antes: null, suma: Number(t.cantidad) || 0 }))
       : (c.detalle?.unidades ?? 0) > 0 ? [{ talle: '', antes: null, suma: Number(c.detalle!.unidades) }] : [];
     return { codigo: k.slice(pre.length), estado: c.estado as 'cargada' | 'parcial', mensaje: c.detalle?.mensaje ?? '',
-      detalle: { titulo: c.detalle?.titulo, sumados, costos: [], pasadas: c.detalle?.pasadas ?? [], notas: [] } };
+      detalle: { titulo: c.detalle?.titulo, sumados, costos: [], pasadas: c.detalle?.pasadas ?? [], notas: [] },
+      ...((c.detalle?.faltan?.unidades ?? 0) > 0 ? { faltan: c.detalle!.faltan } : {}) };
   });
 }
 
@@ -237,14 +243,40 @@ export function filaPlanilla(datos: DatosAvisoAdmin): FilaPlanilla {
  * como las que se anotaban a mano: FECHA del día que entró (21-nov-2026; antes, la de la planilla de entrega), «Familyarg», sin N° de factura ni monto,
  * el N° de remito y CARGA STOCK hoy. Solo se carga si la planilla coincide con el remito: «APP - ok».
  */
-export function filaPlanillaFamily(o: { fecha: string; remito: string; hoy: string; proveedor?: string; factura?: string; monto?: number | null }): FilaPlanilla {
+export function filaPlanillaFamily(o: { fecha: string; remito: string; hoy: string; proveedor?: string; factura?: string; monto?: number | null; noLlego?: NoLlegoFamily[] }): FilaPlanilla {
   const remito = o.remito.trim();
   // Ullua (19-nov-2026): a veces trae factura en lugar del remito; va con su número y su total.
   const factura = (o.factura ?? '').trim();
+  // 14-dic-2026 (gax: «si no se carga lo mismo que dice el remito, quiere decir que entró menos mercadería»).
+  const ok = !o.noLlego?.length;
   return {
-    fecha: fechaCorta(o.fecha), proveedor: o.proveedor ?? 'Familyarg', numero: factura || remito, factura: factura ? `FAC.OK - ${factura}` : '', remito,
-    monto: o.monto && o.monto > 0 ? o.monto : null, observaciones: 'APP - ok', ok: true, carga: fechaCorta(o.hoy),
+    fecha: fechaCorta(o.fecha), proveedor: o.proveedor ?? 'Familyarg', numero: factura || remito, factura: factura ? `${ok ? 'FAC.OK' : 'FAC.'} - ${factura}` : '', remito,
+    monto: o.monto && o.monto > 0 ? o.monto : null, ok, carga: fechaCorta(o.hoy),
+    observaciones: ok ? 'APP - ok' : `APP - No llegó: ${o.noLlego!.map((n) => `${n.codigo}${n.talles ? ` ${n.talles}` : ''} (${n.unidades} u.)`).join(', ')}`.slice(0, 480),
   };
+}
+
+/** Lo que entró de menos en una entrega de marketplace: un renglón por artículo. */
+export interface NoLlegoFamily { codigo: string; descripcion: string; unidades: number; talles: string }
+
+/**
+ * Marketplaces (14-dic-2026, gax: «puede estar bien la factura y el remito, pero puede venir menos mercadería…
+ * cada proveedor puede llegar a poder pasar lo mismo»). Por artículo cargado: lo que se escribió de menos en la
+ * carga (`faltan`) y, en Servant, lo que el remito dice de más contra los talles que se escribieron.
+ */
+export function noLlegoFamily(r: ResultadoFamily, resultados: ResultadoCarga[]): NoLlegoFamily[] {
+  const out: NoLlegoFamily[] = [];
+  for (const ren of r.entrega.renglones) {
+    const xs = resultados.filter((x) => x.codigo === ren.codigo && (x.estado === 'cargada' || x.estado === 'parcial'));
+    if (!xs.length) continue;
+    const f = xs.find((x) => (x.faltan?.unidades ?? 0) > 0)?.faltan;
+    const delRemito = ren.cantidadRemito && ren.cantidadRemito > ren.cantidad ? ren.cantidadRemito - ren.cantidad : 0;
+    const unidades = (f?.unidades ?? 0) + delRemito;
+    if (unidades <= 0) continue;
+    const talles = (f?.talles ?? []).filter((t) => t.talle !== 'u.').map((t) => `${t.talle} ×${t.cantidad}`).join(', ');
+    out.push({ codigo: ren.codigo, descripcion: ren.descripcion, unidades, talles });
+  }
+  return out;
 }
 
 /**
@@ -263,14 +295,18 @@ export function textoAvisoAdminFamily(o: {
   const papel = factura ? `la factura ${factura}${remito ? ` (remito ${remito})` : ''}` : remito ? `el remito ${remito}` : `la entrega del ${fechaCorta(e.fecha)}`;
   const total = doc?.total && doc.total > 0 ? ` por ${pesos(doc.total)}` : '';
   const c = lineasCarga(o.resultados, o.sucursal);
-  const ok = o.r.semaforo === 'ok';
+  const menos = noLlegoFamily(o.r, o.resultados);
+  const ok = o.r.semaforo === 'ok' && !menos.length;
   const avisos = o.r.motivos.filter((m) => !/^(🆕|🔁|✔|⏳|👟)/u.test(m)).slice(0, 6);
+  const noLlego = !menos.length ? [] : ['Entró menos mercadería de la que dice el remito:',
+    ...menos.map((n) => `• ${n.codigo} ${n.descripcion}: no llegaron ${n.unidades} u.${n.talles ? ` (${n.talles})` : ''}.`), ''];
   const entro = o.ingreso || '';
   const cuando = !entro ? [] : [entro === o.hoy ? `Entró hoy, ${fechaCorta(entro)}, y se cargó en stock en el día.`
     : `Entró el ${fechaCorta(entro)} y se cargó en stock el ${fechaCorta(o.hoy)}.`];
   const asunto = `Ingreso ${o.nombre}${ok ? ' OK' : ''} - ${factura ? `Factura ${factura}` : remito ? `Remito ${remito}` : fechaCorta(e.fecha)}${ok ? '' : ' (con observaciones)'}`;
   const cabeza = ['Hola,', '',
     `Les informo que llegó y se cargó en stock la mercadería de ${o.nombre}: ${papel}${total}.`, ...cuando, '',
+    ...noLlego,
     ...(ok ? ['Coincide con lo que llegó: OK.'] : avisos.length ? ['Observaciones del control:', ...avisos.map((m) => `• ${motivoInformativo(m)}`)] : []),
     ...(ok || avisos.length ? [''] : []),
     `Se cargaron ${c.sumadas} u. en ${o.sucursal}.`];
