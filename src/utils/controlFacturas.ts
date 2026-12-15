@@ -574,7 +574,7 @@ export function talleSinCantidadPegada(t: { talle: string; cantidad: number; ret
 }
 /** Código de Le Coq: «L» + 2 letras + números (LFN9924059, LAN0122018P) o 7 números (2210739); o está en una nota de Le Coq. */
 const codigoLeCoq = (cod: string, notas: Pedido[]) =>
-  /^(L[A-Z]{2}\d{5,}P?|\d{7})$/.test(claveCodigo(cod)) || notas.some((p) => /le\s*coq/i.test(p.nombre || ''));
+  /^(L[A-Z0]{2}\d{5,}P?|\d{7})$/.test(claveCodigo(cod)) || notas.some((p) => /le\s*coq/i.test(p.nombre || ''));
 
 /** El remito con los códigos de la factura, los packs en pares y los talles de la nota. */
 export function ajustarRemito(rem: Remito, f: Factura, pedidos: Pedido[]): Remito {
