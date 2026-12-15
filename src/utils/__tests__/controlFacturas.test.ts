@@ -354,7 +354,7 @@ describe('método de gax: otra nota, faltantes, precio y tolerancias', () => {
     expect(r.pedido.lineas.map((l) => [l.sku, l.cantidad])).toEqual([['LAN0122018P-1', 1], ['LTN1-S', 2]]);
   });
 
-  it('renglón de una nota anterior = OTRA NOTA; menos que lo pedido = FALTANTE (observaciones, no reclamo)', () => {
+  it('renglón de una nota anterior = OTRA NOTA (observaciones); menos que lo pedido = FALTA DEL PEDIDO (solo informa)', () => {
     const p471: Pedido = { id: '471', nroProveedor: '471', nombre: 'n', fecha: '2026-10-09', lineas: [linea('LFO0225061', '040', 2)] };
     // CASO 4 de gax: LFO0225061 no está en el 497 → se busca en las otras notas y está en el 471.
     const p497: Pedido = { id: '497', nroProveedor: '497', nombre: 'n', fecha: '2026-10-30', lineas: [linea('LFO0125084', '040', 9)] };
@@ -365,8 +365,12 @@ describe('método de gax: otra nota, faltantes, precio y tolerancias', () => {
     expect(r.renglones[1].faltante).toBe(3);
     expect(r.renglones[1].pedidoCantidad).toBe(9);
     expect(r.motivos.join(' ')).toMatch(/OTRA NOTA: LFO0225061 \(2\) corresponde al pedido N° 471 del 09\/10\/2026, no al N° 497/);
-    expect(r.motivos.join(' ')).toMatch(/FALTANTE: LFO0125084 \(pedido 9, facturado 6, faltan 3\)/);
+    expect(r.motivos.join(' ')).toMatch(/FALTA DEL PEDIDO: LFO0125084 \(pedido 9, facturado 6, quedan 3 por entregar\)/);
     expect(r.semaforo).toBe('observaciones');
+    // 15-dic-2026, gax: lo que queda por entregar de la nota sola no es una observación de la entrega.
+    const sola = analizarFacturas([p497], [factura('2', '2026-11-05', [ren('LFO0125084', 6)])], {}, { 2: remitoDe(factura('2', '2026-11-05', [ren('LFO0125084', 6)])) }).facturas[0];
+    expect(sola.semaforo).toBe('ok');
+    expect(sola.motivos.join(' ')).toMatch(/FALTA DEL PEDIDO: LFO0125084/);
     expect(r.pendientePedidos.map((x) => `${x.pedidoId} ${x.codigo} ${x.pendiente}`).sort()).toEqual(['497 LFO0125084 3']);
   });
 
