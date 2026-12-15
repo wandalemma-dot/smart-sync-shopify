@@ -1145,6 +1145,14 @@ describe('iD: crear en la carga lo que no está en Shopify (10-dic-2026, gax: «
     expect(a.titulo).toMatch(/^Zapatillas Le Coq Sportif Veloce Action/);
     expect(marcaCodigoId('2210739')).toBe('lecoq');
     expect(marcaCodigoId('A11934C')).toBe('converse');
+    // 15-dic-2026, gax: LFO0124042 pedía tabla de Converse porque la O se leía como cero.
+    expect(marcaCodigoId('LFO0124042')).toBe('lecoq');
+    const g: FilaChecklist = { codigo: 'LFO0124042', descripcion: 'DYNASOFT ENGINE RED/FORCE B', cantidad: 6, talles: [{ talle: '40', cantidad: 6 }], nota: '' };
+    const it2 = planCargaId(resultado([g], [{ codigo: 'LFO0124042', descripcion: 'DYNASOFT ENGINE RED/FORCE B', precioUnitario: 53422.46, bonificacion: 10, cantidad: 6, total: 0 }]), vacio('LFO0124042'), {}).items[0];
+    expect(it2.tabla).toBeFalsy();
+    const a2 = it2.opciones[0].accion as Extract<typeof it2.opciones[0]['accion'], { tipo: 'alta' }>;
+    expect(a2.vendor).toBe('Le Coq Sportif');
+    expect(a2.variantes).toEqual([{ talle: '39', sku: 'LFO0124042-39', cantidad: 6 }]);
   });
   it('sin precio de lista en la factura no se crea', () => {
     const it = planCargaId(resultado([fila([{ talle: 'S', cantidad: 2 }])], [renglon(0)]), vacio('CTO0325003'), {}).items[0];

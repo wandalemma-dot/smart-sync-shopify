@@ -52,7 +52,7 @@ export function proveedorPlanilla(prov: 'id' | 'distrinando' | 'target', titulos
  * CTO0226101 (pedido 8, facturado 6…)» salía en naranja): a qué nota corresponde cada artículo, lo que todavía
  * falta entregar de la nota y los adelantos. No va a la planilla ni al mail a administración.
  */
-const INTERNO = /^(OTRA NOTA|FALTANTE|ADELANTO|INCOMPLETA):/;
+const INTERNO = /^(OTRA NOTA|FALTANTE|FALTA DEL PEDIDO|ADELANTO|INCOMPLETA):/;
 /** Lo que se le dice al proveedor como diferencia (se lo pide antes de pagar). */
 const GRAVE = /^(REMITO: facturaron |DOBLE COBRO:)/;
 

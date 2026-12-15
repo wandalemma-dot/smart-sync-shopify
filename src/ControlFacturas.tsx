@@ -1497,7 +1497,8 @@ function estadoRenglon(x: ControlRenglon, nombrePedido: (id: string) => string, 
   if (!x.totalOk) return ['⚠️ renglón mal calculado', amarillo];
   if (x.remito !== null && x.remito > x.cantidad) return [`⚠️ el remito trae ${x.remito}`, amarillo];
   if (x.otraNota.length) return [`⚠️ de la nota ${x.otraNota.map(nombrePedido).join(', ')}`, amarillo];
-  if (x.faltante > 0) return [`⚠️ faltan ${x.faltante}`, amarillo];
+  // 15-dic-2026, gax: no es que faltó en la entrega, es lo que queda por entregar de la nota.
+  if (x.faltante > 0) return [`⏳ falta del pedido ${x.faltante}`, '#93c5fd'];
   if (x.asignaciones.some((a) => a.adelanto)) return ['⚠️ adelanto', amarillo];
   return ['✅', '#34d399'];
 }
@@ -1719,7 +1720,12 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
                   <td style={td}>{x.codigo}</td><td style={td}>{x.descripcion}</td>
                   <td style={td}>{x.pedidoCantidad ?? '—'}{x.yaFacturadoAntes ? <span style={{ opacity: 0.7 }}> (ya fact. {x.yaFacturadoAntes})</span> : null}</td>
                   <td style={td}>{x.cantidad}</td>
-                  <td style={td}>{x.remito ?? '—'}</td>
+                  {(() => {
+                    // 15-dic-2026, gax: lo que hay que detectar es el remito distinto de lo facturado.
+                    const dif = x.remito === null ? 0 : x.remito - x.cantidad;
+                    const c = dif < 0 ? (naranja ? NARANJA : '#f87171') : dif > 0 ? '#fbbf24' : undefined;
+                    return <td style={{ ...td, color: c, fontWeight: dif ? 700 : undefined }} title={dif < 0 ? `Facturaron ${x.cantidad} y el remito trae ${x.remito}` : dif > 0 ? `El remito trae ${x.remito} y facturaron ${x.cantidad}` : undefined}>{x.remito ?? '—'}{dif ? ` (${dif > 0 ? '+' : ''}${dif})` : ''}</td>;
+                  })()}
                   {carga && (() => {
                     // Una sola vez por código (14-dic-2026): si se repite en la factura, la carga es del código entero.
                     if (r.renglones.findIndex((y) => y.codigo === x.codigo) !== i) return <td style={td} />;

@@ -574,7 +574,7 @@ export function talleSinCantidadPegada(t: { talle: string; cantidad: number; ret
 }
 /** Código de Le Coq: «L» + 2 letras + números (LFN9924059, LAN0122018P) o 7 números (2210739); o está en una nota de Le Coq. */
 const codigoLeCoq = (cod: string, notas: Pedido[]) =>
-  /^(L[A-Z]{2}\d{5,}P?|\d{7})$/.test(claveCodigo(cod)) || notas.some((p) => /le\s*coq/i.test(p.nombre || ''));
+  /^(L[A-Z0]{2}\d{5,}P?|\d{7})$/.test(claveCodigo(cod)) || notas.some((p) => /le\s*coq/i.test(p.nombre || ''));
 
 /** El remito con los códigos de la factura, los packs en pares y los talles de la nota. */
 export function ajustarRemito(rem: Remito, f: Factura, pedidos: Pedido[]): Remito {
@@ -887,8 +887,8 @@ export function analizarFacturas(
       }
     }
     if (faltantes.length) {
-      medias++;
-      motivos.push(`FALTANTE: ${faltantes.map((x) => `${x.codigo} (pedido ${x.pedido}, facturado ${x.facturado}, faltan ${x.faltan})`).join(', ')}.`);
+      // 15-dic-2026, gax: lo que queda por entregar de la nota no es una diferencia de esta entrega: no la marca ⚠️.
+      motivos.push(`FALTA DEL PEDIDO: ${faltantes.map((x) => `${x.codigo} (pedido ${x.pedido}, facturado ${x.facturado}, quedan ${x.faltan} por entregar)`).join(', ')}. No es un faltante de la entrega: es lo que todavía no facturaron de la nota.`);
     }
     const malSumados = renglones.filter((r) => !r.totalOk);
     if (malSumados.length) { medias++; motivos.push(`CUENTAS: ${malSumados.length} renglón(es) mal calculados.`); }

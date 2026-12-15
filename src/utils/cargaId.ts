@@ -673,7 +673,7 @@ function opcion(fila: FilaChecklist, descripcion: string, p: ProductoId | undefi
 }
 
 /** Marca de un código de iD que no está en Shopify: Le Coq usa L + 2 letras + números o 7 números; lo demás, Converse. */
-export const marcaCodigoId = (codigo: string): Marca => (/^(L[A-Z]{2}\d{5,}P?|\d{7})$/.test(claveCodigo(codigo)) ? 'lecoq' : 'converse');
+export const marcaCodigoId = (codigo: string): Marca => (/^(L[A-Z0]{2}\d{5,}P?|\d{7})$/.test(claveCodigo(codigo)) ? 'lecoq' : 'converse');
 
 /**
  * Converse nuevo con talles numéricos (10-dic-2026): la tabla de talle se elige, como con un producto sin etiqueta
