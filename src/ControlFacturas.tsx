@@ -20,7 +20,7 @@ import {
 import { filasPdf, leerFacturaDistrinando, leerFacturaId, leerPedidoAuto, leerTextoRemito, textoRemito, type HojaMarcada, type ItemPdf } from './utils/lectoresFacturas';
 import { esPedidoTarget, facturaTargetDeFoto, leerPedidoTarget, type FacturaFoto } from './utils/target';
 import { planCargaTarget, type ColorTarget } from './utils/cargaTarget';
-import { facturaGrupoBlancoDeFoto, notaCreditoGrupoBlancoDeFoto, remitoGrupoBlancoDeFoto, type ComprobanteGB } from './utils/grupoBlancoPapel';
+import { numeroGrupoBlanco, facturaGrupoBlancoDeFoto, notaCreditoGrupoBlancoDeFoto, remitoGrupoBlancoDeFoto, type ComprobanteGB } from './utils/grupoBlancoPapel';
 import { planCargaGrupoBlanco } from './utils/cargaGrupoBlanco';
 import { SepararColores } from './SepararColores';
 import { celdasVerdes, hojaVisible } from './utils/planillaVerde';
@@ -50,6 +50,8 @@ type Prov = 'distrinando' | 'id' | 'family' | 'target' | 'ullua' | 'reef' | 'ser
 const cargaEntDe = (p: Prov): p is 'id' | 'distrinando' | 'target' | 'grupoblanco' => p === 'id' || p === 'distrinando' || p === 'target' || p === 'grupoblanco';
 /** La factura llega en papel y se lee de una foto (Target, Grupo Blanco). */
 const facturaEnFoto = (p: Prov) => p === 'target' || p === 'grupoblanco';
+/** Número de factura solo con sus cifras, sin ceros adelante (la nota de crédito escribe «0023 000000067626»). */
+const digitosFactura = (x: string) => numeroGrupoBlanco(String(x ?? '')).replace(/\D/g, '').replace(/^0+/, '');
 const nombreProv = (p: Prov) => (p === 'distrinando' ? 'Distrinando' : p === 'target' ? 'Target' : p === 'grupoblanco' ? 'Grupo Blanco' : 'ID');
 /** Marketplaces con su propia pantalla (ControlFamily): sin nota de pedido ni Trello de pendientes. */
 const esMarket = (p: Prov): p is 'family' | 'ullua' | 'reef' | 'servant' => p === 'family' || p === 'ullua' || p === 'reef' || p === 'servant';
@@ -900,21 +902,25 @@ export default function ControlFacturas() {
       if (!f) throw new Error('no encontré la factura.');
       const comp = await leerFotos<ComprobanteGB>(await comoFotos(files), 'grupoblanco', [...new Set(f.renglones.map((x) => x.codigo))]);
       if (comp.tipo !== 'nota de credito') throw new Error(`esa foto parece ${comp.tipo === 'factura' ? 'una factura' : 'un remito'}, no una nota de crédito.`);
-      const { nota, avisos: av } = notaCreditoGrupoBlancoDeFoto(comp);
-      if (!nota.numero) throw new Error('no encontré el número de la nota de crédito en la foto.');
-      const dig = (x: string) => x.replace(/\D/g, '').replace(/^0+/, '');
-      if (nota.aplicadaA && dig(nota.aplicadaA) !== dig(f.numero)) av.unshift(`La nota de crédito dice que se aplica a la factura ${nota.aplicadaA}, no a la ${f.numero}. Revisá que sea la entrega correcta.`);
-      const otras = (f.notasCredito ?? []).filter((n) => n.numero !== nota.numero);
-      await api({ proveedor: p, accion: 'guardarFactura', factura: { ...f, notasCredito: [...otras, nota] } });
-      soltarPlan(facturaId);
-      const u = nota.renglones.reduce((t, x) => t + x.cantidad, 0);
-      nuevos.push(`Nota de crédito ${nota.numero} guardada: ${u} u. por ${fmt(nota.total)}. Ya está descontada de la factura y de lo que se carga.`, ...av);
+      nuevos.push(...await guardarNotaCredito(p, f, comp));
     } catch (e) { nuevos.push(`No pude leer la nota de crédito: ${mensaje(e)}`); }
     finally { setOcupado(''); }
     if (!sigue(p)) return;
     await recargar();
     setAvisos(nuevos);
     setAbierta(facturaId);
+  }
+
+  /** Guarda la nota de crédito leída de la foto dentro de su factura. Devuelve los avisos para la pantalla. */
+  async function guardarNotaCredito(p: Prov, f: Factura, comp: ComprobanteGB): Promise<string[]> {
+    const { nota, avisos: av } = notaCreditoGrupoBlancoDeFoto(comp);
+    if (!nota.numero) throw new Error('no encontré el número de la nota de crédito en la foto.');
+    if (nota.aplicadaA && digitosFactura(nota.aplicadaA) !== digitosFactura(f.numero)) av.unshift(`La nota de crédito dice que se aplica a la factura ${nota.aplicadaA}, no a la ${f.numero}. Revisá que sea la entrega correcta.`);
+    const otras = (f.notasCredito ?? []).filter((n) => n.numero !== nota.numero);
+    await api({ proveedor: p, accion: 'guardarFactura', factura: { ...f, notasCredito: [...otras, nota] } });
+    soltarPlan(f.id);
+    const u = nota.renglones.reduce((t, x) => t + x.cantidad, 0);
+    return [`Nota de crédito ${nota.numero} guardada en la factura ${f.numero}: ${u} u. por ${fmt(nota.total)}. Ya está descontada de la factura y de lo que se carga.`, ...av];
   }
 
   async function quitarNotaCredito(facturaId: string, numero: string) {
@@ -1274,7 +1280,23 @@ export default function ControlFacturas() {
         // Grupo Blanco (16-dic-2026): factura en papel, por curva; se lee de la foto y se controlan sus cuentas.
         paraTrello = await comoFotos(archivosFactura);
         const comp = await leerFotos<ComprobanteGB>(paraTrello, 'grupoblanco');
-        if (comp.tipo !== 'factura') throw new Error(`esa foto parece ${comp.tipo === 'remito' ? 'un remito: subilo en «2 · Foto del remito»' : 'una nota de crédito: agregala en la entrega, con «➕ Nota de crédito»'}.`);
+        if (comp.tipo === 'nota de credito') {
+          // 16-dic-2026, gax: «eso yo lo agrego como factura nomás». La nota de crédito subida donde va la factura
+          // se guarda sola en la factura que dice («Aplicado a Fac A 0023 …»), si ya está cargada.
+          const destino = notaCreditoGrupoBlancoDeFoto(comp).nota.aplicadaA;
+          const f = destino ? datos.facturas.find((x) => digitosFactura(x.numero) === digitosFactura(destino)) : undefined;
+          if (!f) throw new Error(destino
+            ? `es la nota de crédito de la factura ${destino}, que todavía no está cargada. Subí primero esa factura y después la nota de crédito.`
+            : 'es una nota de crédito y no se lee a qué factura se aplica. Abrí la entrega de esa factura y agregala con «➕ Nota de crédito».');
+          const m = await guardarNotaCredito(p, f, comp);
+          if (!sigue(p)) return;
+          setNuevaFactura(null); setFotosFactura([]); setNuevasFotos([]);
+          await recargar();
+          setAvisos(m);
+          setAbierta(f.id);
+          return;
+        }
+        if (comp.tipo !== 'factura') throw new Error('esa foto parece un remito: subilo en «2 · Foto del remito».');
         const leida = facturaGrupoBlancoDeFoto(comp);
         if (!leida.factura.numero) throw new Error('no encontré el número de la factura en la foto.');
         factura = { ...leida.factura, id: `F-GB-${slug(leida.factura.numero)}` };
@@ -1453,7 +1475,7 @@ export default function ControlFacturas() {
             <strong style={{ fontSize: '1rem' }}>Nueva entrega</strong>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
               {facturaEnFoto(prov)
-                ? <><Archivo etiqueta="1 · 🧾 Foto de la factura" accept="image/*,.pdf" multiple disabled={!!ocupado} onArchivos={(f) => setFotosFactura(f)} />
+                ? <><Archivo etiqueta={prov === 'grupoblanco' ? '1 · 🧾 Foto de la factura (o nota de crédito)' : '1 · 🧾 Foto de la factura'} accept="image/*,.pdf" multiple disabled={!!ocupado} onArchivos={(f) => setFotosFactura(f)} />
                   <span style={{ fontSize: '0.82rem', opacity: fotosFactura.length ? 1 : 0.5 }}>{fotosFactura.length ? `✔ ${fotosFactura.length} archivo(s)` : 'sin elegir'}</span></>
                 : <><Archivo etiqueta="1 · 🧾 Factura (PDF)" accept=".pdf" disabled={!!ocupado} onArchivos={(f) => setNuevaFactura(f[0])} />
                   <span style={{ fontSize: '0.82rem', opacity: nuevaFactura ? 1 : 0.5 }}>{nuevaFactura ? `✔ ${nuevaFactura.name}` : 'sin elegir'}</span></>}
