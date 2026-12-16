@@ -960,6 +960,20 @@ export function analizarFacturas(
     }
   }
 
+  // Lo que falta entregar de la nota, con TODAS las facturas (16-dic-2026, gax: «siento que todo eso ya entró»; factura
+  // iD 0016-00006581, ropa del 14/12: la nota 00002779 decía 634 u. pendientes porque el calzado llegó con otra factura
+  // controlada después). Una nota cuya tarjeta salió de pendientes o se archivó ya no espera nada.
+  for (const res of resultados) {
+    res.pendientePedidos = res.pendientePedidos
+      .filter((x) => { const p = porId.get(x.pedidoId); return !p?.archivada && !p?.cerradaDesde; })
+      .map((x) => {
+        const g = (mapa.get(x.codigo) ?? []).find((y) => y.pedido.id === x.pedidoId);
+        return { ...x, pendiente: g ? libreDe(g, FIN) : x.pendiente };
+      })
+      .filter((x) => x.pendiente > 0);
+    if (!res.pendientePedidos.length && res.pedidosCubiertos.length) res.pedidosCompletos = true;
+  }
+
   // Checklist de depósito: los talles del remito; sin remito, los del pedido solo si la factura completa el código.
   const tallesDe = (pedidoId: string, codigo: string) =>
     ((mapa.get(codigo) ?? []).find((g) => g.pedido.id === pedidoId)?.porTalle ?? []).map((t) => ({ talle: t.talle, cantidad: t.cantidad }));
@@ -1081,13 +1095,16 @@ function lineasPrecio(r: ResultadoFactura): string[] {
  * está todo bien y no marca la diferencia de entrega»; para todos los que tienen nota de pedido). No es un error
  * (entrega parcial): solo informa. Se corta en `max` artículos.
  */
+/** La nota de iD trae a veces un número en la columna Color («VELOCE · 1»): no dice nada, no se muestra. */
+export const sinColorNumero = (d: string) => d.replace(/\s·\s\d{1,3}$/, '');
+
 export function lineasPendienteNota(r: ResultadoFactura, nombrePedido: (id: string) => string = (id) => id, max = 25): string[] {
   const xs = (r.pendientePedidos ?? []).filter((x) => x.pendiente > 0);
   if (!xs.length) return [];
   const total = xs.reduce((t, x) => t + x.pendiente, 0);
   const notas = [...new Set(xs.map((x) => x.pedidoId))];
   const varias = notas.length > 1;
-  const lineas = xs.slice(0, max).map((x) => `- ${varias ? `${nombrePedido(x.pedidoId)} · ` : ''}${x.codigo} ${x.descripcion}: faltan ${x.pendiente} u.`);
+  const lineas = xs.slice(0, max).map((x) => `- ${varias ? `${nombrePedido(x.pedidoId)} · ` : ''}${x.codigo} ${sinColorNumero(x.descripcion)}: faltan ${x.pendiente} u.`);
   if (xs.length > max) lineas.push(`- … y ${xs.length - max} artículo(s) más.`);
   return [`⏳ De la nota ${notas.map(nombrePedido).join(' + ')} todavía falta entregar ${total} u. en ${xs.length} artículo(s):`, ...lineas];
 }
