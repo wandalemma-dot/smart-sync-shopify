@@ -52,7 +52,7 @@ export const precioGrupoBlanco = (lista: number) => Math.max(900, Math.round(lis
 /** Costo = lista − la bonificación de la factura (20% si no la trae), con centavos. */
 export const costoGrupoBlanco = (lista: number, bonificacion = BONIF_GB) => redondear2(lista * (1 - (bonificacion || 0) / 100));
 
-/** Las dos filas de la curva de hombre, por si el detalle del renglón no se leyó. */
+/** Las dos filas de la curva de hombre (juntas: 39×1 40×2 41×2 42×3 43×2 44×1 45×1, siempre la misma). */
 const CURVA_FILA: Record<string, TalleCantidad[]> = {
   '0010': [{ talle: '39', cantidad: 1 }, { talle: '40', cantidad: 2 }, { talle: '41', cantidad: 2 }, { talle: '42', cantidad: 1 }],
   '0020': [{ talle: '42', cantidad: 2 }, { talle: '43', cantidad: 2 }, { talle: '44', cantidad: 1 }, { talle: '45', cantidad: 1 }],
@@ -82,6 +82,11 @@ export function curvaRenglon(r: RenglonGB): { talles: TalleCantidad[]; aviso?: s
     const n = cantidades.length;
     const suma = cantidades.reduce((s, x) => s + x, 0);
     const porCv = r.unidadesPorCurva || suma;
+    // Hombre 39/45 (16-dic-2026, gax: «es 1 en 39, 2 en 40, 2 en 41, 3 en 42, 2 en 43, 1 en 44 y 1 en 45. Siempre así»):
+    // la curva es fija. Los números del detalle no se usan (leídos así daban 43×3 y 42×1).
+    if (lo === 39 && hi === 45 && (fila === '0010' || fila === '0020') && (r.unidadesPorCurva === 6 || !r.unidadesPorCurva)) {
+      return { talles: CURVA_FILA[fila].map((t) => ({ ...t })) };
+    }
     if (n && lo < hi && n <= hi - lo + 1 && suma === porCv && (fila === '0010' || fila === '0020')) {
       const desde = fila === '0010' ? lo : hi - n + 1;
       const talles = cantidades.map((q, i) => ({ talle: String(desde + i), cantidad: q })).filter((t) => t.cantidad > 0);
