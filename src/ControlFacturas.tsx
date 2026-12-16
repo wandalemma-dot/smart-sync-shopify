@@ -14,7 +14,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import * as XLSX from 'xlsx';
 import Asistente from './Asistente';
 import {
-  analizarFacturas, claveCodigo, conNoLlego, sinColorNumero, notaDisponible, claveRecepcion, huellaPedido, compararRecepcion, fmt, mailPagos, mensajePagos, reporteReclamo, resumenPedidos,
+  analizarFacturas, claveCodigo, facturadoMasCaro, conNoLlego, sinColorNumero, notaDisponible, claveRecepcion, huellaPedido, compararRecepcion, fmt, mailPagos, mensajePagos, reporteReclamo, resumenPedidos,
   type ControlRenglon, type CopiaPlanilla, type Factura, type Pedido, type Recepcion, type Remito, type ResultadoFactura, type ResultadoGeneral,
 } from './utils/controlFacturas';
 import { filasPdf, leerFacturaDistrinando, leerFacturaId, leerPedidoAuto, notaSinTallesGB, leerTextoRemito, textoRemito, type HojaMarcada, type ItemPdf } from './utils/lectoresFacturas';
@@ -272,8 +272,9 @@ function notasControl(d: Datos, p: Prov) {
 function analizarControl(ctrl: (Pedido & { archivada?: boolean })[], d: Datos, p: Prov) {
   const conMarcas = (res: ReturnType<typeof analizarFacturas>) => ({ ...res, facturas: res.facturas.map((r) =>
     conNoLlego(r, codigosNoLlego(r.factura.id, d.cargas ?? {}, d.noLlego ?? {}), faltantesCarga(r.factura.id, d.cargas ?? {}, r, p === 'id'))) });
-  // Grupo Blanco (16-dic-2026): la nota trae la lista de la temporada y factura al precio del día, como iD.
-  const opciones = { precioInforma: p === 'id' || p === 'grupoblanco' };
+  // iD factura al precio del día: lo más caro que la nota solo se informa. Grupo Blanco no (16-dic-2026, gax: «hay que
+  // reclamarle al proveedor, que no deje seguir la carga»): es una diferencia y traba la carga hasta reclamarla.
+  const opciones = { precioInforma: p === 'id' };
   const res = conMarcas(analizarFacturas(ctrl, d.facturas, d.asignaciones, d.remitos, undefined, opciones));
   if (!ctrl.some((x) => x.archivada)) return res;
   const cargaEnt = cargaEntDe(p);
@@ -940,8 +941,15 @@ export default function ControlFacturas() {
   // costo de la factura. Misma ejecución y misma marca «una sola vez» que Family (cargaFamily.ts).
   // -------------------------------------------------------------------------
   /** Vista previa: lee Shopify y la base en el momento. No escribe nada. */
+  /**
+   * Grupo Blanco: facturó más caro que la nota (16-dic-2026, gax): la carga queda trabada hasta que llega la nota de
+   * crédito por la diferencia (gax eligió «solo cuando llegue la nota de crédito»). Ya aplicada, la diferencia es cero.
+   */
+  const trabaPrecio = (r: ResultadoFactura) => prov === 'grupoblanco' && facturadoMasCaro(r) > 0;
+
   async function armarCarga(r: ResultadoFactura) {
     if (!r.remito) { setAvisos(['Para cargar en Shopify primero subí o escribí el remito.']); return; }
+    if (trabaPrecio(r)) { setAvisos([`La factura ${r.factura.numero} está facturada más cara que la nota de pedido: reclamale al proveedor antes de cargar.`]); return; }
     const p = prov;
     setPlanCarga(null); setAvisos([]); setError('');
     setOcupado('Busco los artículos en Shopify para armar la carga…');
@@ -1326,7 +1334,10 @@ export default function ControlFacturas() {
     if (!sigue(p)) return;
     setInforme(inf);
     try {
-      const ya = datos.facturas.some((f) => f.id === factura.id);
+      const previa = datos.facturas.find((f) => f.id === factura.id);
+      const ya = !!previa;
+      // Volver a subir la misma factura no borra sus notas de crédito (Grupo Blanco).
+      if (previa?.notasCredito?.length && !factura.notasCredito?.length) factura = { ...factura, notasCredito: previa.notasCredito };
       await api({ proveedor: p, accion: 'guardarFactura', factura });
       nuevos.push(`Factura ${factura.emisor ? `${factura.emisor} ` : ''}${factura.numero} ${ya ? 'actualizada (ya estaba cargada)' : 'guardada'}: ${factura.renglones.length} renglones.`, ...av);
     } catch (e) { setAvisos([`${nombreArchivo}: ${mensaje(e)}`]); return; }
@@ -1404,6 +1415,7 @@ export default function ControlFacturas() {
         cargas: datos.cargas ?? {}, noLlego: datos.noLlego ?? {}, plan: planCarga?.entregaId === r.factura.id ? planCarga : null,
         ...(prov === 'id' ? { ventas: ventasPasadasEntrega(r.factura.id, datos.cargas ?? {}, datos.yaSumado) } : {}),
         cerrada: esCerrada(r), cerrarIncompleta: prov === 'distrinando', onArchivar: (estado) => archivar(r, estado),
+        ...(trabaPrecio(r) ? { trabaPrecio: { neto: facturadoMasCaro(r) } } : {}),
         onQuitar: (codigo, quitar) => quitarArticulo(r.factura.id, codigo, quitar),
         onArmar: () => armarCarga(r), onConfirmar: (e) => planCarga && confirmarCarga(r, planCarga, e),
         onCancelar: () => setPlanCarga(null), onLiberar: (codigo, c) => liberarCarga(r.factura.id, codigo, c), onCantidad: cantidadCarga,
@@ -1650,6 +1662,8 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
     onMailSolo?: () => void;
     /** Grupo Blanco: los talles ya vienen en talle argentino. */
     talleAr?: boolean;
+    /** Grupo Blanco: facturó más caro que la nota. Sin reclamo, la carga queda trabada (16-dic-2026, gax). */
+    trabaPrecio?: { neto: number };
     /** Sacar un artículo que no llegó, o volver a agregarlo (queda guardado). */
     onQuitar: (codigo: string, quitar: boolean) => void;
   };
@@ -1663,6 +1677,7 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
   const aRevisar = carga ? Object.entries(carga.cargas).filter(([k, c]) => k.startsWith(`${f.id}|`) && c.estado !== 'cargada').map(([k, c]) => [k.slice(f.id.length + 1), c] as const) : [];
   const s = semaforoDe(r, naranja);
   const reclamo = reporteReclamo(r, nombrePedido);
+  const trabada = !!carga?.trabaPrecio;
   const [editando, setEditando] = useState(false);
   const [texto, setTexto] = useState('');
   const [errores, setErrores] = useState<string[]>([]);
@@ -1720,7 +1735,7 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
           </>}
         </Parte>
         {carga && enShopify && <Parte ok={enShopify.completa} titulo="Shopify" detalle={textoShopify(enShopify)}>
-          {!enShopify.completa && !carga.plan && !enShopify.cargados && !enShopify.noLlego.length && <button style={{ ...botonChico, opacity: r.remito && !ocupado ? 1 : 0.5 }} disabled={ocupado}
+          {!enShopify.completa && !carga.plan && !enShopify.cargados && !enShopify.noLlego.length && !trabada && <button style={{ ...botonChico, opacity: r.remito && !ocupado ? 1 : 0.5 }} disabled={ocupado}
             title={r.remito ? 'Suma lo que llegó en DEPOSITO MARTINEZ, con vista previa y confirmación' : 'Primero subí o escribí el remito'}
             onClick={carga.onArmar}>⬆️ Cargar en Shopify</button>}
           {!carga.plan && (carga.cerrada
@@ -1741,8 +1756,17 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
           </div>
         </div>
       )}
+      {/* Grupo Blanco (16-dic-2026, gax): facturado más caro que la nota → reclamar al proveedor; la carga queda trabada. */}
+      {trabada && carga?.trabaPrecio && (
+        <div style={{ marginTop: 10, padding: '10px 14px', background: '#fbbf2426', color: '#fbbf24', border: '2px solid #fbbf24', borderRadius: 10 }}>
+          <div style={{ fontSize: '1.05rem', fontWeight: 'bold' }}>⚠️ Reclamale al proveedor: facturó más caro que la nota de pedido</div>
+          <div style={{ fontSize: '0.86rem', marginTop: 4 }}>
+            {fmt(carga.trabaPrecio.neto)} neto de más (más IVA y percepciones). Pedile la nota de crédito por la diferencia: la carga en Shopify queda trabada hasta subirla con «➕ Nota de crédito».
+          </div>
+          {reclamo && <div style={{ marginTop: 8 }}><Copiar etiqueta="📋 Copiar texto de reclamo" texto={reclamo} /></div>}
+        </div>)}
       {/* Carga sin terminar (21-nov-2026, gax: «que aparezca grande un botón que diga hay pendiente un producto por cargar»). */}
-      {carga && enShopify && !carga.plan && !enShopify.completa && (enShopify.cargados > 0 || enShopify.noLlego.length > 0) && enShopify.pendientes.length > 0 && (
+      {carga && enShopify && !carga.plan && !trabada && !enShopify.completa && (enShopify.cargados > 0 || enShopify.noLlego.length > 0) && enShopify.pendientes.length > 0 && (
         <button disabled={ocupado} onClick={carga.onArmar}
           title="Arma la carga de nuevo con lo que falta. Si no llegó, sacalo de la carga con «Sacar de la carga (no llegó)»."
           style={{ display: 'block', width: '100%', marginTop: 10, padding: '12px 14px', fontSize: '1.05rem', fontWeight: 'bold', textAlign: 'left',

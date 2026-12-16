@@ -524,6 +524,10 @@ export function cuentasNotaCredito(n: NotaCredito, f: Pick<Factura, 'numero'>): 
  * no cambian) y el remito, si trae MÁS de lo que queda facturado, pierde lo de la nota (la curva que no vino).
  * Los talles se restan con los de la nota; sin talles, del total del artículo.
  */
+/** Un renglón de nota de crédito que corrige el PRECIO (menos de la mitad del precio facturado), no que devuelve pares. */
+const esRenglonDePrecio = (x: { precioUnitario: number }, r: { precioUnitario: number }) =>
+  x.precioUnitario > 0 && r.precioUnitario > 0 && x.precioUnitario < r.precioUnitario * 0.5;
+
 export function aplicarNotasCredito(facturas: Factura[], remitos?: Record<string, Remito | undefined>): { facturas: Factura[]; remitos?: Record<string, Remito | undefined> } {
   const remOut = remitos ? { ...remitos } : undefined;
   const out = facturas.map((f) => {
@@ -535,8 +539,11 @@ export function aplicarNotasCredito(facturas: Factura[], remitos?: Record<string
         const k = claveCodigo(x.codigo);
         const r = renglones.find((y) => claveCodigo(y.codigo) === k);
         if (!r) continue;
-        r.cantidad = Math.max(0, r.cantidad - x.cantidad);
         r.total = p(c(r.total) - c(x.total));
+        // Nota de crédito por DIFERENCIA DE PRECIO (16-dic-2026, gax: la carga se destraba «solo cuando llegue la nota
+        // de crédito»): su precio es mucho menor que el de la factura. No devuelve pares: baja el precio por par.
+        if (esRenglonDePrecio(x, r)) r.precioUnitario = Math.round(Math.max(0, r.precioUnitario - x.precioUnitario * x.cantidad / Math.max(1, r.cantidad)) * 10000) / 10000;
+        else r.cantidad = Math.max(0, r.cantidad - x.cantidad);
       }
     }
     const sumar = (campo: 'subtotal' | 'iva' | 'total') => notas.reduce((s, n) => s + c(n[campo]), 0);
@@ -553,6 +560,8 @@ export function aplicarNotasCredito(facturas: Factura[], remitos?: Record<string
           const k = claveCodigo(nr.codigo);
           const x = renR.find((y) => claveCodigo(y.codigo) === k);
           if (!x) continue;
+          const fr = f.renglones.find((y) => claveCodigo(y.codigo) === k);
+          if (fr && esRenglonDePrecio(nr, fr)) continue; // la de precio no devuelve pares
           const facturado = renglones.filter((y) => claveCodigo(y.codigo) === k).reduce((s, y) => s + y.cantidad, 0);
           let sobra = Math.min(nr.cantidad, x.cantidad - facturado);
           if (sobra <= 0) continue;
@@ -1216,9 +1225,14 @@ export function lineasNotaCredito(f: Factura): string[] {
   const ncs = f.notasCredito ?? [];
   if (!ncs.length) return [];
   const out = ncs.map((n) => {
-    const u = n.renglones.reduce((s, x) => s + x.cantidad, 0);
-    const cods = [...new Set(n.renglones.map((x) => x.codigo))].join(', ');
-    return `⚠️ Atención: nota de crédito ${n.numero}${n.fecha ? ` del ${fechaAr(n.fecha)}` : ''} por ${fmt(n.total)} (${u} u. de ${cods}), aplicada a esta factura.`;
+    const dePrecio = (x: RenglonFactura) => { const r = f.renglones.find((y) => claveCodigo(y.codigo) === claveCodigo(x.codigo)); return !!r && esRenglonDePrecio(x, r); };
+    const pares = n.renglones.filter((x) => !dePrecio(x)), precio = n.renglones.filter(dePrecio);
+    const u = pares.reduce((s, x) => s + x.cantidad, 0);
+    const que = [
+      ...(pares.length ? [`${u} u. de ${[...new Set(pares.map((x) => x.codigo))].join(', ')}`] : []),
+      ...(precio.length ? [`diferencia de precio de ${[...new Set(precio.map((x) => x.codigo))].join(', ')}`] : []),
+    ].join('; ');
+    return `⚠️ Atención: nota de crédito ${n.numero}${n.fecha ? ` del ${fechaAr(n.fecha)}` : ''} por ${fmt(n.total)}${que ? ` (${que})` : ''}, aplicada a esta factura.`;
   });
   out.push(`Total de la factura ${fmt(f.sinNotas?.total ?? f.total)} menos la nota de crédito: a pagar ${fmt(f.total)}.`);
   return out;
@@ -1399,4 +1413,9 @@ export function reporteReclamo(r: ResultadoFactura, nombrePedido: (id: string) =
 function fechaAr(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
   return m ? `${m[3]}/${m[2]}/${m[1]}` : iso || '';
+}
+
+/** Lo facturado más caro que la nota de pedido, neto (positivo). Grupo Blanco traba la carga hasta reclamarlo. */
+export function facturadoMasCaro(r: ResultadoFactura): number {
+  return Math.round(r.renglones.reduce((t, x) => t + x.difPrecio.reduce((u, d) => u + Math.max(0, d.diferencia), 0), 0) * 100) / 100;
 }

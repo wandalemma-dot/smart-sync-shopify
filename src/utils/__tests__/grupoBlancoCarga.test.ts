@@ -6,7 +6,7 @@ import {
   colorDeDetalle, costoGrupoBlanco, curvaRenglon, facturaGrupoBlancoDeFoto, notaCreditoGrupoBlancoDeFoto, numeroGrupoBlanco,
   precioGrupoBlanco, remitoGrupoBlancoDeFoto, type ComprobanteGB, type RenglonGB,
 } from '../grupoBlancoPapel';
-import { analizarFacturas, aplicarNotasCredito, lineasNotaCredito, mensajePagos, type Factura } from '../controlFacturas';
+import { analizarFacturas, aplicarNotasCredito, facturadoMasCaro, lineasNotaCredito, mensajePagos, type Factura } from '../controlFacturas';
 import { esPedidoGrupoBlanco, leerPedidoAuto, leerPedidoGrupoBlanco, notaSinTallesGB } from '../lectoresFacturas';
 import { planCargaGrupoBlanco, tipoGrupoBlanco, tituloGrupoBlanco } from '../cargaGrupoBlanco';
 import type { AltaFamily, ReposicionFamily } from '../cargaFamily';
@@ -131,6 +131,38 @@ describe('nota de pedido (Excel «CODIGO ART»)', () => {
       const r = analizarFacturas([{ ...nota, lineas: nota.lineas.filter((l) => l.codigo === 'TB0AAAA1AAA').map(({ entregado: _e, entregadoDesde: _d, ...l }) => l) }], [factura], {}, { 'F-GB-2': remito }).facturas[0];
       expect(r.motivos.join(' ')).not.toMatch(/TALLES|SIN PEDIR|NO PEDIDO/);
     }
+  });
+});
+
+// 16-dic-2026, gax: «el precio de pedido está más caro… no se puede proceder con la carga… hay que reclamarle al proveedor».
+describe('facturado más caro que la nota', () => {
+  it('sin precioInforma es reclamo y facturadoMasCaro da lo de más', () => {
+    const factura: Factura = { ...facturaGrupoBlancoDeFoto(FACTURA).factura, id: 'F-GB-3' };
+    const remito = remitoGrupoBlancoDeFoto(comp('remito', FACTURA.renglones)).remito;
+    const nota = { id: 'P', nombre: 'nota', fecha: '2026-11-20', lineas: [{ codigo: 'TB0AAAA1AAA', sku: 'TB0AAAA1AAA', talle: '', cantidad: 24, descripcion: '', unidadesPorUdm: 1, precioLista: 145000, descuento: 20 }] };
+    const r = analizarFacturas([nota], [factura], {}, { 'F-GB-3': remito }).facturas[0];
+    expect(facturadoMasCaro(r)).toBe(96000); // (150.000 − 145.000) × 0,8 × 24
+    expect(r.motivos.join(' ')).toMatch(/PRECIO: 1 artículo\(s\) más caros que en el pedido.*Pedir nota de crédito/);
+    expect(r.reclamo.neto).toBe(96000);
+    const informa = analizarFacturas([nota], [factura], {}, { 'F-GB-3': remito }, undefined, { precioInforma: true }).facturas[0];
+    expect(informa.reclamo.neto).toBe(0);
+    const igual = analizarFacturas([{ ...nota, lineas: [{ ...nota.lineas[0], precioLista: 150000 }] }], [factura], {}, { 'F-GB-3': remito }).facturas[0];
+    expect(facturadoMasCaro(igual)).toBe(0);
+  });
+
+  // gax eligió que la carga se destrabe «solo cuando llegue la nota de crédito».
+  it('la nota de crédito por la diferencia baja el precio, no devuelve pares, y destraba', () => {
+    const nc = { numero: '0023-00032999', fecha: '2026-12-18', aplicadaA: '0023-00099001', subtotal: 96000, iva: 20160, percepciones: 0, total: 116160,
+      renglones: [{ codigo: 'TB0AAAA1AAA', descripcion: 'DIF. PRECIO', precioUnitario: 5000, bonificacion: 20, cantidad: 24, total: 96000 }] };
+    const factura: Factura = { ...facturaGrupoBlancoDeFoto(FACTURA).factura, id: 'F-GB-3', notasCredito: [nc] };
+    const remito = remitoGrupoBlancoDeFoto(comp('remito', FACTURA.renglones)).remito;
+    const nota = { id: 'P', nombre: 'nota', fecha: '2026-11-20', lineas: [{ codigo: 'TB0AAAA1AAA', sku: 'TB0AAAA1AAA', talle: '', cantidad: 24, descripcion: '', unidadesPorUdm: 1, precioLista: 145000, descuento: 20 }] };
+    const r = analizarFacturas([nota], [factura], {}, { 'F-GB-3': remito }).facturas[0];
+    expect(facturadoMasCaro(r)).toBe(0);
+    expect(r.factura.renglones[0]).toMatchObject({ cantidad: 24, precioUnitario: 145000 });
+    expect(r.remito!.renglones.reduce((t, x) => t + x.cantidad, 0)).toBe(24);
+    expect(r.reclamo.neto).toBe(0);
+    expect(lineasNotaCredito(r.factura)[0]).toMatch(/diferencia de precio de TB0AAAA1AAA/);
   });
 });
 
