@@ -126,6 +126,20 @@ describe('control de facturas contra pedidos', () => {
     expect(m.indexOf('no se pidió')).toBeLessThan(m.indexOf('Precio distinto'));
   });
 
+  it('lo que falta de la nota se cuenta con TODAS las facturas, no solo las de antes (16-dic-2026, nota 00002779)', () => {
+    // La ropa llega primero; el calzado de la misma nota, con otra factura controlada después: ya no falta nada.
+    const r = analizarFacturas([pA], [factura('1', '2026-10-05', [ren('ROJO', 2)]), factura('2', '2026-10-06', [ren('X1', 5)])]);
+    expect(r.facturas[0].pendientePedidos).toEqual([]);
+    expect(mailPagos(r.facturas[0], 'ID').cuerpo).not.toContain('todavía falta entregar');
+    expect(mailPagos(r.facturas[0], 'ID').asunto).toBe('Fac. OK ID - 0001-00000001');
+    // Una nota que ya salió de pendientes en Trello no espera nada más.
+    const cerrada = analizarFacturas([{ ...pA, cerradaDesde: '2026-10-10' }], [factura('1', '2026-10-05', [ren('ROJO', 2)])]);
+    expect(cerrada.facturas[0].pendientePedidos).toEqual([]);
+    // Sin otra factura, sigue diciendo lo que falta, sin el número de la columna Color.
+    const parcial = analizarFacturas([{ ...pA, lineas: pA.lineas.map((l) => ({ ...l, descripcion: 'VELOCE · 1' })) }], [factura('1', '2026-10-05', [ren('ROJO', 2)])]);
+    expect(mailPagos(parcial.facturas[0], 'ID').cuerpo).toMatch(/- X1 VELOCE: faltan 5 u\./);
+  });
+
   it('mail a administración: lo interno (otra nota, faltante, adelanto) no va; con eso solo, es OK', () => {
     // X1: 9 u. toma 5 de A y adelanta 4 de B (OTRA NOTA / ADELANTO): para administración no es una diferencia.
     const r = analizarFacturas([pA, pB], [factura('1', '2026-10-21', [ren('X1', 9)])]);

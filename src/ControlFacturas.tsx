@@ -14,7 +14,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import * as XLSX from 'xlsx';
 import Asistente from './Asistente';
 import {
-  analizarFacturas, claveCodigo, conNoLlego, notaDisponible, claveRecepcion, huellaPedido, compararRecepcion, fmt, mailPagos, mensajePagos, reporteReclamo, resumenPedidos,
+  analizarFacturas, claveCodigo, conNoLlego, sinColorNumero, notaDisponible, claveRecepcion, huellaPedido, compararRecepcion, fmt, mailPagos, mensajePagos, reporteReclamo, resumenPedidos,
   type ControlRenglon, type CopiaPlanilla, type Factura, type Pedido, type Recepcion, type Remito, type ResultadoFactura, type ResultadoGeneral,
 } from './utils/controlFacturas';
 import { filasPdf, leerFacturaDistrinando, leerFacturaId, leerPedidoAuto, leerTextoRemito, textoRemito, type HojaMarcada, type ItemPdf } from './utils/lectoresFacturas';
@@ -1744,7 +1744,7 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
             <details style={{ marginTop: 8, fontSize: '0.82rem' }}>
               <summary style={{ cursor: 'pointer' }}>De la nota {[...new Set(r.pendientePedidos.map((x) => nombrePedido(x.pedidoId)))].join(' + ')} todavía falta entregar {pendiente} u. en {r.pendientePedidos.length} artículo(s)</summary>
               <p style={{ opacity: 0.75, margin: '4px 0' }}>iD factura calzado e indumentaria por separado: lo que falta puede venir en otra factura.</p>
-              {r.pendientePedidos.map((x, i) => <div key={i}>• {nombrePedido(x.pedidoId)} · {x.codigo} {x.descripcion}: {x.pendiente}</div>)}
+              {r.pendientePedidos.map((x, i) => <div key={i}>• {nombrePedido(x.pedidoId)} · {x.codigo} {sinColorNumero(x.descripcion)}: {x.pendiente}</div>)}
             </details>
           )}
           <details style={{ marginTop: 8, fontSize: '0.82rem' }}>
