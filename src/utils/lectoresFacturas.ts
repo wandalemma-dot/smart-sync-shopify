@@ -186,8 +186,72 @@ export function leerPedidoId(filas: unknown[][], id: string, nombre: string, fec
   return { pedido: { id, nombre, fecha, lineas }, avisos, nroProveedor, fechaArchivo };
 }
 
-/** Elige el lector según los encabezados: Distrinando (SKU / Modelo color / Pedido) o iD (Código + talles). */
-export function leerPedidoAuto(filas: unknown[][], id: string, nombre: string, fecha: string, hoja?: HojaMarcada): LecturaPedido & { nroProveedor: string; fechaArchivo: string; proveedor: 'distrinando' | 'id' } {
+// ---------------------------------------------------------------------------
+// GRUPO BLANCO (Timberland, 16-dic-2026): nota de pedido de temporada («Calzados VLP»).
+// Encabezado: CODIGO ART | DESCRIPCION | COLOR | PEDIDO (módulos) | PARES X MOD | TOTAL PARES | $MAYORISTA.
+// Cada modelo ocupa dos filas (producto …0010 y …0020); solo la primera trae el pedido. Un módulo de 12 pares
+// de hombre es la curva 39–45 de gax (1, 2, 2, 3, 2, 1, 1): se pide por talle. Lo demás (mujer, otros
+// módulos) queda sin talles y se compara el total del modelo. Precio = $MAYORISTA (lista, antes del 20%).
+// ---------------------------------------------------------------------------
+/** Curva de un módulo de 12 pares de hombre (talles AR), confirmada por gax: «siempre va a entrar así». */
+export const CURVA_HOMBRE_GB: { talle: string; cantidad: number }[] = [
+  { talle: '39', cantidad: 1 }, { talle: '40', cantidad: 2 }, { talle: '41', cantidad: 2 }, { talle: '42', cantidad: 3 },
+  { talle: '43', cantidad: 2 }, { talle: '44', cantidad: 1 }, { talle: '45', cantidad: 1 },
+];
+/** Bonificación de Grupo Blanco sobre la lista (la que trae la factura). */
+export const BONIFICACION_GB = 20;
+
+export const esPedidoGrupoBlanco = (filas: unknown[][]) => filas.some((f) => {
+  const h = (f || []).map(sinAcento);
+  return h.includes('codigo art') && h.includes('pedido');
+});
+
+export function leerPedidoGrupoBlanco(filas: unknown[][], id: string, nombre: string, fecha: string, hoja?: HojaMarcada): LecturaPedido & { nroProveedor: string; fechaArchivo: string } {
+  const avisos: string[] = [];
+  const iEnc = filas.findIndex((f) => { const h = (f || []).map(sinAcento); return h.includes('codigo art') && h.includes('pedido'); });
+  if (iEnc < 0) throw new Error(`${nombre}: no encontré «CODIGO ART» y «PEDIDO».`);
+  const enc = filas[iEnc].map(sinAcento);
+  const col = (re: RegExp) => enc.findIndex((x) => re.test(x));
+  const cCod = col(/^codigo art$/), cPed = col(/^pedido$/), cDesc = col(/^descripcion$/), cColor = col(/^color$/), cGen = col(/^genero$/);
+  const cMod = col(/^(pares x mod|unid x curva|unid x mod|pares x curva|pack x|unid x pack)$/);
+  const cTot = col(/^total (pares|unidades)$/);
+  const cPrecio = col(/^\$ ?mayorista$/);
+  if (cMod < 0) throw new Error(`${nombre}: falta la columna «PARES X MOD» (cuántos pares trae cada módulo).`);
+  if (cPrecio < 0) avisos.push(`${nombre}: no encontré «$MAYORISTA»: no se puede controlar el precio.`);
+  const lineas: LineaPedido[] = [];
+  for (let i = iEnc + 1; i < filas.length; i++) {
+    const f = filas[i] || [];
+    const codigo = String(f[cCod] ?? '').trim().toUpperCase();
+    const pedido = numero(f[cPed]);
+    if (!codigo || !(pedido > 0)) continue;
+    const porMod = numero(f[cMod]);
+    if (!(porMod > 0)) { avisos.push(`Fila ${i + 1} (${codigo}): pedido ${pedido} sin pares por módulo; no se cuenta.`); continue; }
+    const cantidad = pedido * porMod;
+    const tot = cTot >= 0 ? numero(f[cTot]) : NaN;
+    if (Number.isFinite(tot) && tot > 0 && tot !== cantidad) avisos.push(`Fila ${i + 1} (${codigo}): ${pedido} × ${porMod} = ${cantidad}, pero el total dice ${tot}. Se toma ${cantidad}.`);
+    const precio = cPrecio >= 0 ? numero(f[cPrecio]) : NaN;
+    if (!(precio > 0)) avisos.push(`Fila ${i + 1} (${codigo}): sin $MAYORISTA, no se puede controlar el precio.`);
+    const desc = [cDesc >= 0 ? String(f[cDesc] ?? '').trim() : '', cColor >= 0 ? String(f[cColor] ?? '').trim() : ''].filter(Boolean).join(' · ');
+    const hombre = cGen < 0 || /^(men|hombre|man)$/i.test(String(f[cGen] ?? '').trim());
+    const celda = refDe(hoja, i, cPed);
+    const verde = !!hoja && [cCod, cPed, cTot].some((c) => c >= 0 && hoja.verdes.has(refDe(hoja, i, c)));
+    const base = { codigo, descripcion: desc, unidadesPorUdm: 1, precioLista: precio > 0 ? precio : 0, descuento: BONIFICACION_GB, celda };
+    if (hombre && porMod === 12 && Number.isInteger(pedido)) {
+      for (const t of CURVA_HOMBRE_GB) {
+        const q = t.cantidad * pedido;
+        lineas.push({ ...base, sku: `${codigo}-${t.talle}`, talle: t.talle, cantidad: q, ...(verde ? { entregado: q, entregadoDesde: hoja!.fecha } : {}) });
+      }
+    } else {
+      lineas.push({ ...base, sku: codigo, talle: '', cantidad, ...(verde ? { entregado: cantidad, entregadoDesde: hoja!.fecha } : {}) });
+    }
+  }
+  if (!lineas.length) avisos.push(`${nombre}: no tiene cantidades pedidas.`);
+  return { pedido: { id, nombre, fecha, lineas }, avisos, nroProveedor: '', fechaArchivo: '' };
+}
+
+/** Elige el lector según los encabezados: Distrinando (SKU / Modelo color / Pedido), Grupo Blanco (CODIGO ART) o iD (Código + talles). */
+export function leerPedidoAuto(filas: unknown[][], id: string, nombre: string, fecha: string, hoja?: HojaMarcada): LecturaPedido & { nroProveedor: string; fechaArchivo: string; proveedor: 'distrinando' | 'id' | 'grupoblanco' } {
+  if (esPedidoGrupoBlanco(filas)) return { ...leerPedidoGrupoBlanco(filas, id, nombre, fecha, hoja), proveedor: 'grupoblanco' };
   const esDistri = filas.some((f) => {
     const h = (f || []).map(sinAcento);
     return h.includes('pedido') && h.includes('sku') && (h.includes('modelo color') || h.includes('modelo-color'));

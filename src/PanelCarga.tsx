@@ -22,7 +22,9 @@ const COLOR_ITEM = { listo: 'inherit', elegir: '#fbbf24', bloqueado: '#f87171', 
 const VERDE = '#34d399', AMARILLO = '#fbbf24', ROJO = '#f87171', VIOLETA = '#a78bfa', NARANJA = '#fb923c';
 type Eleccion = EleccionesCarga[string];
 
-export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, explicacion, onCantidad, onTabla, onDestino, onTalleId, sinTildar, onSku, onQuitarTalle, onQuitar, onMailSolo, onPack, onColores }: {
+export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, explicacion, onCantidad, onTabla, onDestino, onTalleId, sinTildar, onSku, onQuitarTalle, onQuitar, onMailSolo, onPack, onColores, talleAr }: {
+  /** Grupo Blanco (16-dic-2026): los talles ya vienen en talle argentino (no US). */
+  talleAr?: boolean;
   plan: PlanCarga; ocupado: boolean; onConfirmar: (e: EleccionesCarga) => void; onCancelar: () => void;
   sucursal: string; explicacion: string;
   /** iD: lo vendido en iD se separa; «cargarlo igual» lo suma (si ya se separó antes); «pasar» lo suma y mueve la venta a Martínez. */
@@ -82,7 +84,7 @@ export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, e
         ? <Quitado key={it.codigo} it={it} ocupado={ocupado} onVolver={onQuitar && (() => onQuitar(it.codigo, false))} />
         : <FilaCarga key={it.codigo} it={it} eleccion={efectivas[it.codigo]} onElegir={(c) => elegir(it.codigo, c)} sinTildar={sinTildar}
           onCantidad={onCantidad && ((t, n) => onCantidad(it.codigo, t, n))}
-          onTabla={onTabla && ((t) => onTabla(it.codigo, t))} onDestino={onDestino && ((t, d) => onDestino(it.codigo, t, d))}
+          onTabla={onTabla && ((t) => onTabla(it.codigo, t))} onDestino={onDestino && ((t, d) => onDestino(it.codigo, t, d))} talleAr={talleAr}
           onTalleId={onTalleId && ((t, d) => onTalleId(it.codigo, t, d))}
           onSku={onSku && ((t, k) => onSku(it.codigo, t, k))} onQuitarTalle={onQuitarTalle && ((t) => onQuitarTalle(it.codigo, t))}
           onQuitar={onQuitar && it.estado !== 'cargado' ? () => onQuitar(it.codigo, true) : undefined} ocupado={ocupado}
@@ -172,7 +174,8 @@ export function NoEntraron({ items, factura }: { items: NoEntroCarga[]; factura:
 /** Con una sola cosa para hacer, una casilla deja dejarlo para otro día (lo que no llegó todavía). */
 const esCasilla = (it: ItemCarga) => it.estado === 'listo' && it.opciones.length === 1;
 
-function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onTalleId, onSku, onQuitarTalle, onQuitar, ocupado, sinTildar, onPack, onColores }: {
+function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onTalleId, onSku, onQuitarTalle, onQuitar, ocupado, sinTildar, onPack, onColores, talleAr }: {
+  talleAr?: boolean;
   it: ItemCarga; eleccion?: Eleccion; onElegir: (c: Partial<Eleccion>) => void;
   onCantidad?: (talle: string, n: number) => void; onTabla?: (tabla: string) => void; onDestino?: (talle: string, destino: string) => void;
   onTalleId?: (talle: string, destino: string) => void;
@@ -206,7 +209,7 @@ function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onT
       </div>
       {/* Todo lo del artículo va con sangría: la casilla queda sola a la izquierda (13-nov-2026, gax). */}
       <div style={{ paddingLeft: casilla ? 28 : 0 }}>
-      {onCantidad && onDestino && it.talles?.length ? <TallesFilas it={it} a={a} ocupado={ocupado} onCantidad={onCantidad} onDestino={onDestino} onSku={onSku} onQuitarTalle={onQuitarTalle} /> : null}
+      {onCantidad && onDestino && it.talles?.length ? <TallesFilas it={it} a={a} ocupado={ocupado} onCantidad={onCantidad} onDestino={onDestino} onSku={onSku} onQuitarTalle={onQuitarTalle} talleAr={talleAr} /> : null}
       {onCantidad && !onDestino && it.talles?.length ? <>
         {onPack && (it.pack || packAbierto) ? <PackFila pack={it.pack} disabled={ocupado} onCambio={onPack} /> : null}
         {onTalleId ? <TallesFilasId it={it} a={a ?? sep?.accion} ocupado={ocupado} onCantidad={onCantidad} onTalleId={onTalleId} />
@@ -422,8 +425,10 @@ function Reposicion({ a, enFilas }: { a: Repo; enFilas: string[] }) {
  * Distrinando (13-nov-2026, gax: «que los talles aparezcan como en filas para distinguir cada talle por separado»):
  * un talle por fila, con lo que llegó, el talle de Shopify donde entra, su SKU y cómo queda el stock de Martínez.
  */
-function TallesFilas({ it, a, ocupado, onCantidad, onDestino, onSku, onQuitarTalle }: {
+function TallesFilas({ it, a, ocupado, onCantidad, onDestino, onSku, onQuitarTalle, talleAr }: {
   it: ItemCarga; a: Repo | AltaFamily | null | undefined; ocupado: boolean;
+  /** Grupo Blanco (16-dic-2026): los talles ya vienen en AR; «Agregar talle» pide el talle argentino. */
+  talleAr?: boolean;
   onCantidad: (talle: string, n: number) => void; onDestino: (talle: string, destino: string) => void;
   onSku?: (talle: string, sku: string) => void; onQuitarTalle?: (talle: string) => void;
 }) {
@@ -459,7 +464,7 @@ function TallesFilas({ it, a, ocupado, onCantidad, onDestino, onSku, onQuitarTal
           ))}</tbody>
         </table>
       </div>
-      <div style={{ marginTop: 4 }}><AgregarTalle disabled={ocupado} existentes={(it.talles ?? []).map((t) => t.talle)} onAgregar={(t, n) => onCantidad(t, n)} /></div>
+      <div style={{ marginTop: 4 }}><AgregarTalle ar={talleAr} disabled={ocupado} existentes={(it.talles ?? []).map((t) => t.talle)} onAgregar={(t, n) => onCantidad(t, n)} /></div>
     </div>
   );
 }
@@ -596,15 +601,25 @@ function DestinoTalle({ talle, destino, manual, nuevo, renombra, disabled, onCam
  * Distrinando (13-nov-2026, gax: «no me llegó el producto, me entró directamente en otro talle, en 13 americano»):
  * agregar un talle US que no figura en el remito. Queda en amarillo «(remito 0)» y entra en el mail del final.
  */
-function AgregarTalle({ existentes, disabled, onAgregar }: { existentes: string[]; disabled: boolean; onAgregar: (talle: string, n: number) => void }) {
+function AgregarTalle({ existentes, disabled, onAgregar, ar }: { existentes: string[]; disabled: boolean; onAgregar: (talle: string, n: number) => void; ar?: boolean }) {
   const [abierto, setAbierto] = useState(false);
   const [us, setUs] = useState('');
   const [n, setN] = useState('1');
   const [error, setError] = useState('');
   if (!abierto) return <button style={{ ...botonChico, padding: '1px 8px' }} disabled={disabled} onClick={() => setAbierto(true)}>＋ Agregar talle</button>;
   const agregar = () => {
-    const t = talleUS(us);
     const c = Number(n.trim());
+    if (ar) {
+      const t = us.trim().replace(',', '.');
+      if (!/^\d{2}(\.5)?$/.test(t)) { setError('Escribí el talle argentino, por ejemplo 44 o 38.5.'); return; }
+      const k = String(Number(t));
+      if (existentes.includes(k)) { setError(`El ${k} ya está: cambiá su cantidad.`); return; }
+      if (!Number.isInteger(c) || c <= 0 || c > 9999) { setError('Escribí cuántos pares llegaron.'); return; }
+      onAgregar(k, c);
+      setAbierto(false); setUs(''); setN('1'); setError('');
+      return;
+    }
+    const t = talleUS(us);
     if (!esTalleUS(t)) { setError('Escribí el talle americano (US), por ejemplo 13 o 8.5.'); return; }
     if (existentes.includes(`US ${t}`)) { setError(`El US ${t} ya está: cambiá su cantidad.`); return; }
     if (!Number.isInteger(c) || c <= 0 || c > 9999) { setError('Escribí cuántos pares llegaron.'); return; }
@@ -613,8 +628,8 @@ function AgregarTalle({ existentes, disabled, onAgregar }: { existentes: string[
   };
   return (
     <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
-      <span style={{ opacity: 0.8 }}>Talle que no está en el remito: US</span>
-      <input value={us} onChange={(ev) => setUs(ev.target.value)} inputMode="decimal" placeholder="13" aria-label="Talle US a agregar" style={{ ...inputSt, width: 48, padding: '2px 4px' }} />
+      <span style={{ opacity: 0.8 }}>Talle que no está en el remito: {ar ? 'talle' : 'US'}</span>
+      <input value={us} onChange={(ev) => setUs(ev.target.value)} inputMode="decimal" placeholder={ar ? '44' : '13'} aria-label={ar ? 'Talle a agregar' : 'Talle US a agregar'} style={{ ...inputSt, width: 48, padding: '2px 4px' }} />
       <span style={{ opacity: 0.8 }}>pares</span>
       <input value={n} onChange={(ev) => setN(ev.target.value)} inputMode="numeric" aria-label="Pares del talle agregado" style={{ ...inputSt, width: 48, padding: '2px 4px' }}
         onKeyDown={(ev) => { if (ev.key === 'Enter') agregar(); }} />
@@ -792,14 +807,15 @@ function AjusteLibre({ a, precio, onPrecio }: { a: AjustePrecio; precio?: number
   // Target: el precio es la lista × 2, subida al 50% de margen si no llega (gax, 19-nov-2026).
   const x2 = a.regla === 'x2';
   const subido = x2 && a.listaX2 !== undefined && a.sugerido > a.listaX2;
-  const regla = subido ? 'mínimo para el 50%' : 'lista × 2';
+  const nombreRegla = a.reglaTexto ?? 'lista × 2';
+  const regla = subido ? 'mínimo para el 50%' : nombreRegla;
   return (
     <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 6, background: 'rgba(0,0,0,0.14)' }}>
       <div>
         {a.precioActual === null
           ? <span style={{ color }}>Los talles tienen precios distintos ({a.precios.map(fmt).join(', ') || 'sin precio'}): poné un precio para toda la curva.</span>
           : x2
-            ? <>Precio actual <strong style={{ color }}>{fmt(a.precioActual)}</strong>, {subido ? <>lista × 2 = {fmt(a.listaX2 ?? 0)} no llega al 50%, mínimo {fmt(a.sugerido)}</> : <>lista × 2 = {fmt(a.sugerido)}</>} (costo nuevo {fmt(a.costoNuevo)}, margen {pct(a.margen)}){a.ok ? '' : <span style={{ color }}> — no llega {subido ? 'al mínimo' : 'a la lista × 2'}</span>}.</>
+            ? <>Precio actual <strong style={{ color }}>{fmt(a.precioActual)}</strong>, {subido ? <>lista × 2 = {fmt(a.listaX2 ?? 0)} no llega al 50%, mínimo {fmt(a.sugerido)}</> : <>{nombreRegla} = {fmt(a.sugerido)}</>} (costo nuevo {fmt(a.costoNuevo)}, margen {pct(a.margen)}){a.ok ? '' : <span style={{ color }}> — no llega {subido ? 'al mínimo' : `a ${nombreRegla}`}</span>}.</>
             : <>Margen con el costo nuevo ({fmt(a.costoNuevo)}) y el precio actual ({fmt(a.precioActual)}): <strong style={{ color }}>{pct(a.margen)}</strong>{a.ok ? '' : <span style={{ color }}> — no llega al 50%</span>}.</>}
         {a.basico && !a.ok && a.precioActual !== null && ' Es un básico (precio impuesto): podés dejar el precio como está.'}
       </div>
@@ -814,7 +830,7 @@ function AjusteLibre({ a, precio, onPrecio }: { a: AjustePrecio; precio?: number
         {precio !== undefined && !Number.isNaN(precio) && Number.isInteger(precio) && precio > 0 && bajaConMargen(a, precio)
           ? `El precio actual (${fmt(a.precioActual ?? 0)}) ya llega al margen: no se baja. Borrá el precio para dejarlo como está.`
           : precio !== undefined && !Number.isNaN(precio) && Number.isInteger(precio) && precio > 0
-          ? (x2 ? `Ese precio es menor que ${subido ? 'el mínimo para el 50%' : 'la lista × 2'} (${fmt(a.sugerido)}): este artículo no se carga hasta que lo corrijas.` : 'Con ese precio el margen no llega al 50%: este artículo no se carga hasta que lo corrijas.')
+          ? (x2 ? `Ese precio es menor que ${subido ? 'el mínimo para el 50%' : nombreRegla} (${fmt(a.sugerido)}): este artículo no se carga hasta que lo corrijas.` : 'Con ese precio el margen no llega al 50%: este artículo no se carga hasta que lo corrijas.')
           : precio !== undefined && precio !== a.precioActual ? 'Escribí el precio en pesos, sin centavos: este artículo no se carga hasta que lo corrijas.'
           : 'Este artículo no se carga hasta que pongas el precio nuevo.'}
       </div>}

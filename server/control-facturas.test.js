@@ -441,6 +441,20 @@ describe('guardado del control de facturas', () => {
     expect((await leerTodo(fn, 'id')).facturas).toEqual([]);
   });
 
+  it('Grupo Blanco (16-dic-2026): guarda la nota de crédito de la factura, limpia', async () => {
+    const { fn } = memoria();
+    const nc = { numero: '0023-00099003', fecha: '2026-12-10', aplicadaA: '0023-00099001', extra: 'x', subtotal: 100, iva: 21, percepciones: 0, total: 121,
+      renglones: [{ codigo: 'TB0AAAA1AAA', descripcion: 'EURO', cantidad: 6, precioUnitario: 20, bonificacion: 20, total: 100, talles: [{ talle: '42', cantidad: 2 }], otro: 1 }] };
+    await aplicar(fn, { proveedor: 'grupoblanco', accion: 'guardarFactura', factura: { id: 'F-GB-1', numero: '0023-00099001', fecha: '2026-12-04', renglones: [], notasCredito: [nc] } });
+    await aplicar(fn, { proveedor: 'grupoblanco', accion: 'guardarFactura', factura: { id: 'F-GB-2', numero: '2', fecha: '2026-12-04', renglones: [], notasCredito: [] } });
+    const t = await leerTodo(fn, 'grupoblanco');
+    const f = t.facturas.find((x) => x.id === 'F-GB-1');
+    expect(f.notasCredito).toHaveLength(1);
+    expect(f.notasCredito[0].extra).toBeUndefined();
+    expect(f.notasCredito[0].renglones[0]).toEqual({ codigo: 'TB0AAAA1AAA', descripcion: 'EURO', precioUnitario: 20, bonificacion: 20, cantidad: 6, total: 100, talles: [{ talle: '42', cantidad: 2 }] });
+    expect(t.facturas.find((x) => x.id === 'F-GB-2').notasCredito).toBeUndefined();
+  });
+
   it('fecha de ingreso (21-nov-2026): la primera subida no cambia al volver a guardar, y el día que entró se escribe a mano', async () => {
     const { fn } = memoria();
     vi.useFakeTimers();

@@ -540,6 +540,8 @@ export interface AjustePrecio {
   regla?: 'x2';
   /** Target: la lista × 2 sola, para mostrar si el mínimo se subió al 50%. */
   listaX2?: number;
+  /** Con regla 'x2': cómo se llama la regla en pantalla (Grupo Blanco: «lista × 1,90»). Sin esto, «lista × 2». */
+  reglaTexto?: string;
 }
 /** Distrinando: la tabla de talle del modelo (se elige en la vista previa y va a las etiquetas). */
 export interface TablaItem {
@@ -1059,7 +1061,7 @@ async function crearAlta(codigo: string, a: AltaFamily, plan: PlanCarga, deps: D
     variants: a.variantes.map((v) => ({
       optionValues: [{ optionName: a.opcion ?? 'Talle', name: v.talle }],
       price: String(a.precio),
-      inventoryItem: { sku: v.sku, cost: String(a.costo), tracked: true, measurement: { weight: { value: a.gramos, unit: 'GRAMS' } } },
+      inventoryItem: { ...(v.sku ? { sku: v.sku } : {}), cost: String(a.costo), tracked: true, measurement: { weight: { value: a.gramos, unit: 'GRAMS' } } },
       ...(v.barcode ? { barcode: v.barcode } : {}),
       inventoryQuantities: [{ locationId: plan.locationId, name: 'available', quantity: v.cantidad }, ...(a.ceroEn ?? []).filter((l) => l !== plan.locationId).map((locationId) => ({ locationId, name: 'available', quantity: 0 }))],
     })),
@@ -1341,7 +1343,8 @@ async function crearTalles(rep: ReposicionFamily, plan: PlanCarga, deps: DepsCar
   const variants = crear.map((x) => ({
     optionValues: [{ optionName: opcion, name: x.talle }],
     price: String(precio),
-    inventoryItem: { sku: x.skuShopify ?? x.sku, cost: rep.ajuste!.costoNuevo.toFixed(2), tracked: true },
+    // Grupo Blanco (16-dic-2026): el SKU se escanea a mano; sin escanear, el talle se crea sin SKU.
+    inventoryItem: { ...((x.skuShopify ?? x.sku) ? { sku: x.skuShopify ?? x.sku } : {}), cost: rep.ajuste!.costoNuevo.toFixed(2), tracked: true },
     ...(x.barcode ? { barcode: x.barcode } : {}),
     inventoryQuantities: [{ locationId: plan.locationId, availableQuantity: x.suma }, ...(rep.ceroEn ?? []).filter((l) => l !== plan.locationId).map((locationId) => ({ locationId, availableQuantity: 0 }))],
   }));
