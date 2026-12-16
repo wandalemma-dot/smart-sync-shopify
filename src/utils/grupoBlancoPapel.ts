@@ -84,7 +84,9 @@ export function curvaRenglon(r: RenglonGB): { talles: TalleCantidad[]; aviso?: s
     const porCv = r.unidadesPorCurva || suma;
     // Hombre 39/45 (16-dic-2026, gax: «es 1 en 39, 2 en 40, 2 en 41, 3 en 42, 2 en 43, 1 en 44 y 1 en 45. Siempre así»):
     // la curva es fija. Los números del detalle no se usan (leídos así daban 43×3 y 42×1).
-    if (lo === 39 && hi === 45 && (fila === '0010' || fila === '0020') && (r.unidadesPorCurva === 6 || !r.unidadesPorCurva)) {
+    // El rango impreso por fila no siempre es «39/45» (o la foto lo lee distinto): cualquier rango de hombre (desde 39 o
+    // hasta 44 o más) va con la curva fija. Mujer (35/40) sigue saliendo del detalle.
+    if ((lo >= 39 || hi >= 44) && (fila === '0010' || fila === '0020') && (r.unidadesPorCurva === 6 || !r.unidadesPorCurva)) {
       return { talles: CURVA_FILA[fila].map((t) => ({ ...t })) };
     }
     if (n && lo < hi && n <= hi - lo + 1 && suma === porCv && (fila === '0010' || fila === '0020')) {
