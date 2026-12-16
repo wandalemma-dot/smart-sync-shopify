@@ -50,6 +50,20 @@ describe('papeles de Grupo Blanco', () => {
     expect(curvaRenglon({ ...FACTURA.renglones[0], producto: '1', detalle: '', unidadesPorCurva: 8 })).toBeNull();
   });
 
+  // 16-dic-2026, gax: «es 1 en 39, 2 en 40, 2 en 41, 3 en 42, 2 en 43, 1 en 44 y 1 en 45. Siempre así» (la foto leía
+  // «39/45-3 2 1» en la fila 0020 y daba 42×1 43×3).
+  it('hombre 39/45: siempre la curva 1 2 2 3 2 1 1, diga lo que diga el detalle', () => {
+    const remito = remitoGrupoBlancoDeFoto(comp('remito', [
+      ren('100000000010', 'TB0A2JVE754', 1, 150000, 'Timberland / CUERO / WHEAT NUBUCK / 39/45-1 2 2 1'),
+      ren('100000000020', 'TB0A2JVE754', 1, 150000, 'Timberland / CUERO / WHEAT NUBUCK / 39/45-3 2 1'),
+    ])).remito;
+    expect(remito.renglones[0].talles).toEqual([
+      { talle: '39', cantidad: 1 }, { talle: '40', cantidad: 2 }, { talle: '41', cantidad: 2 }, { talle: '42', cantidad: 3 },
+      { talle: '43', cantidad: 2 }, { talle: '44', cantidad: 1 }, { talle: '45', cantidad: 1 }]);
+    // Otro rango (mujer) sigue saliendo del detalle.
+    expect(curvaRenglon({ ...FACTURA.renglones[1], detalle: 'Timberland / X / 35/40-3 2 1' })!.talles.map((t) => t.talle)).toEqual(['38', '39', '40']);
+  });
+
   it('la factura junta las dos filas del modelo y controla las cuentas', () => {
     const { factura, avisos } = facturaGrupoBlancoDeFoto(FACTURA);
     expect(avisos).toEqual([]);
