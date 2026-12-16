@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { COOKIE, makeSession } from './access.js';
-import { codigosEsperados, leerRemito, normalizarEntrega, normalizarFactura, normalizarReef, normalizarRemito, normalizarServant, normalizarUllua, validarFotos } from './remito.js';
+import { codigosEsperados, leerRemito, normalizarEntrega, normalizarFactura, normalizarGrupoBlanco, normalizarReef, normalizarRemito, normalizarServant, normalizarUllua, validarFotos } from './remito.js';
 import handler from '../api/leer-remito.js';
 
 const foto = { media: 'image/jpeg', datos: 'QUJD' };
@@ -108,6 +108,19 @@ describe('lectura de la foto del remito', () => {
     expect(r).toEqual({ numero: '00002-00000009', fecha: '2026-12-03', dudas: [], origen: 'foto',
       renglones: [{ codigo: 'SV0200', descripcion: 'BONES BLACK WHITE', cantidad: 3 }, { codigo: 'SV0701', descripcion: 'NACK WHITE', cantidad: 1 }] });
     expect(normalizarServant({ renglones: [{ codigo: 'SV1', cantidad: -2 }, { codigo: '' }] })).toMatchObject({ fecha: '', renglones: [{ codigo: 'SV1', cantidad: 0 }] });
+  });
+
+  it('Grupo Blanco: factura, remito o nota de crédito; precio con 4 decimales y código sin el guion final', () => {
+    const n = normalizarGrupoBlanco({
+      tipo: 'nota de credito', numero: '0023-00099003', fecha: '2026-12-10', aplicadaA: 'Fac A 0023 000000099001', dudas: ['x'],
+      renglones: [{ producto: '1000-0000-0020', codigo: 'tb0aaaa1aaa-', descripcion: 'EURO SPRINT', detalle: 'Timberland / 39/45-2 2 1 1',
+        curvas: 1, unidadesPorCurva: 6, precio: 152631.05263, bonificacion: 20, importe: 732631.05 }, { codigo: '' }],
+      subtotal: 732631.05, iva: 153852.52, total: 886483.57,
+    });
+    expect(n).toMatchObject({ tipo: 'nota de credito', aplicadaA: 'Fac A 0023 000000099001', origen: 'foto',
+      renglones: [{ producto: '100000000020', codigo: 'TB0AAAA1AAA', curvas: 1, unidadesPorCurva: 6, precio: 152631.0526, bonificacion: 20 }] });
+    expect(n.renglones).toHaveLength(1);
+    expect(normalizarGrupoBlanco({ tipo: 'otra', renglones: [] }).tipo).toBe('factura');
   });
 
   it('rechaza fotos inválidas, demasiadas y respuestas sin artículos', async () => {

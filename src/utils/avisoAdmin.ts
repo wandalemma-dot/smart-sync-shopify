@@ -5,7 +5,7 @@
 // escrito y la persona lo manda. El destinatario se guarda en la base (cf:config), nunca en el código.
 import { pesos } from './avisoPrecio';
 import type { CargaFamily, ResultadoCarga } from './cargaFamily';
-import { claveCodigo, diferenciasInformativas, lineasPendienteNota, motivoInformativo, type ResultadoFactura } from './controlFacturas';
+import { claveCodigo, diferenciasInformativas, lineasNotaCredito, lineasPendienteNota, motivoInformativo, type ResultadoFactura } from './controlFacturas';
 import type { ResultadoFamily } from './controlFamily';
 
 /** 2026-11-10 → 10/11/26, como la planilla. */
@@ -37,8 +37,9 @@ export function fechaIngreso(doc: { ingreso?: string; subida?: string; fecha: st
 }
 
 /** Proveedor como en la planilla: DISTRINANDO, ID CONVERSE, ID LE COQ (o los dos). */
-export function proveedorPlanilla(prov: 'id' | 'distrinando' | 'target', titulos: string[], emisor?: string): string {
+export function proveedorPlanilla(prov: 'id' | 'distrinando' | 'target' | 'grupoblanco', titulos: string[], emisor?: string): string {
   if (prov === 'distrinando') return 'DISTRINANDO';
+  if (prov === 'grupoblanco') return 'GRUPO BLANCO';
   // Target factura con cuatro empresas del grupo (19-nov-2026): se aclara cuál, salvo la propia Target.
   if (prov === 'target') return emisor && emisor.toUpperCase() !== 'TARGET' ? `TARGET (${emisor.toUpperCase()})` : 'TARGET';
   const converse = titulos.some((t) => /converse/i.test(t)), lecoq = titulos.some((t) => /le\s*coq/i.test(t));
@@ -98,7 +99,7 @@ export function observacionesPlanilla(r: ResultadoFactura): string {
 }
 
 export interface DatosAvisoAdmin {
-  prov: 'id' | 'distrinando' | 'target';
+  prov: 'id' | 'distrinando' | 'target' | 'grupoblanco';
   r: ResultadoFactura;
   resultados: ResultadoCarga[];
   sucursal: string;
@@ -140,7 +141,7 @@ export function textoAvisoAdmin(entrada: DatosAvisoAdmin): { asunto: string; cue
     ['PROVEEDOR', proveedor],
     ['N° FACTURA', f.numero],
     ['N° REMITO', o.r.remito?.numero || f.remito || '—'],
-    ['MONTO', f.total ? pesos(f.total) : '—'],
+    ['MONTO', (f.sinNotas?.total ?? f.total) ? pesos(f.sinNotas?.total ?? f.total) : '—'],
     ['OBSERVACIONES', observacionesPlanilla(o.r)],
     ['CARGA STOCK', fechaCorta(o.hoy)],
   ];
@@ -148,18 +149,22 @@ export function textoAvisoAdmin(entrada: DatosAvisoAdmin): { asunto: string; cue
   // Como el mail que mandaba el depósito («Fac. OK ID»), pero escrito: solo informa (gax, 16-nov-2026).
   // Las dos fechas (21-nov-2026, gax): el día que entró la mercadería y el día que se cargó en stock.
   const ok = observacionesPlanilla(o.r) === 'ok';
-  const corto = o.prov === 'distrinando' ? 'Distrinando' : o.prov === 'target' ? 'Target' : 'ID';
+  const corto = o.prov === 'distrinando' ? 'Distrinando' : o.prov === 'target' ? 'Target' : o.prov === 'grupoblanco' ? 'Grupo Blanco' : 'ID';
+  // Grupo Blanco (16-dic-2026): la nota de crédito va como «Atención», con lo que queda a pagar.
+  const nc = lineasNotaCredito(f);
   // Lo que falta entregar de la nota (14-dic-2026, gax: «no marca la diferencia de entrega»): solo informa.
   const pendiente = lineasPendienteNota(o.r, o.nombrePedido);
-  const asunto = `Fac. ${ok ? 'OK ' : ''}${corto} - ${f.numero}${ok ? pendiente.length ? ' (entrega parcial)' : '' : o.r.notaFaltante ? ' (sin nota de pedido)' : ' (con diferencias)'}`;
+  const asunto = `Fac. ${ok ? 'OK ' : ''}${corto} - ${f.numero}${ok ? pendiente.length ? ' (entrega parcial)' : '' : o.r.notaFaltante ? ' (sin nota de pedido)' : ' (con diferencias)'}${nc.length ? ' (con nota de crédito)' : ''}`;
   const remito = o.r.remito?.numero || f.remito;
-  const datos = [`de ${proveedor}`, `del ${fechaCorta(f.fecha)}`, f.total ? `por ${pesos(f.total)}` : '', remito ? `(remito ${remito})` : ''].filter(Boolean).join(' ');
+  const total = f.sinNotas?.total ?? f.total;
+  const datos = [`de ${proveedor}`, `del ${fechaCorta(f.fecha)}`, total ? `por ${pesos(total)}` : '', remito ? `(remito ${remito})` : ''].filter(Boolean).join(' ');
   const entro = o.ingreso || '';
   const cuando = !entro ? [] : [entro === o.hoy ? `Entró hoy, ${fechaCorta(entro)}, y se cargó en stock en el día.`
     : `Entró el ${fechaCorta(entro)} y se cargó en stock el ${fechaCorta(o.hoy)}.`];
   const cargado = `Se cargaron ${c.sumadas} u. en ${o.sucursal}${c.pasadas ? `, ${c.pasadas} de ellas para ventas de iD que pasaron a ${o.sucursal}` : ''}.`;
   const cabeza = ['Hola,', '',
     `Les informo que llegó y se cargó en stock la mercadería de la factura ${f.numero} ${datos}.`, ...cuando, '',
+    ...(nc.length ? [...nc, ''] : []),
     ...(ok ? [pendiente.length ? 'La factura coincide con la nota de pedido.' : 'La factura coincide con la nota de pedido: OK.']
       : o.r.notaFaltante
         ? [`No encontramos la nota de pedido de esta factura: ${o.r.unidadesSinNota} de ${o.r.unidades} u. no están en ninguna nota cargada. Puede faltar cargarla o puede ser un pedido que no es nuestro; lo estamos revisando.`,
@@ -222,19 +227,22 @@ export function filaPlanilla(datos: DatosAvisoAdmin): FilaPlanilla {
   const o = { ...datos, r: conLoCargado(datos.r, datos.resultados) };
   const f = o.r.factura;
   const obs = observacionesPlanilla(o.r);
-  const ok = obs === 'ok';
+  // Nota de crédito (Grupo Blanco, 16-dic-2026): se anota y la celda va en amarillo («Atención»), no en naranja.
+  const ncs = f.notasCredito ?? [];
+  const ok = obs === 'ok' && !ncs.length;
   const remito = o.r.remito?.numero || f.remito || '';
+  const textoNc = ncs.length ? ` · Nota de crédito ${ncs.map((n) => `${n.numero} (${pesos(n.total)})`).join(', ')}` : '';
   return {
     fecha: fechaCorta(o.ingreso || f.fecha),
     proveedor: proveedorPlanilla(o.prov, o.resultados.map((x) => x.detalle?.titulo ?? ''), o.r.factura.emisor),
     numero: f.numero,
     factura: `${ok ? 'FAC.OK' : 'FAC.'} - ${f.numero}`,
     remito,
-    monto: f.total ? f.total : null,
-    observaciones: `APP - ${obs}`.slice(0, 290),
+    monto: (f.sinNotas?.total ?? f.total) || null,
+    observaciones: `APP - ${obs}${textoNc}`.slice(0, 290),
     ok,
     carga: fechaCorta(o.hoy),
-    ...(!ok && soloPrecio(o.r) ? { aviso: true } : {}),
+    ...(!ok && (soloPrecio(o.r) || obs === 'ok') ? { aviso: true } : {}),
   };
 }
 

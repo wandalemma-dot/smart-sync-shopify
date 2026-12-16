@@ -158,6 +158,27 @@ export interface Factura {
   /** Cuándo se subió por primera vez (ISO, lo pone el servidor) y el día que entró la mercadería, escrito a mano. */
   subida?: string;
   ingreso?: string;
+  /**
+   * Grupo Blanco (16-dic-2026): notas de crédito aplicadas a esta factura (por ejemplo, una curva que no vino).
+   * El control descuenta sus renglones de la factura y del remito (`aplicarNotasCredito`).
+   */
+  notasCredito?: NotaCredito[];
+  /** Puesto por `aplicarNotasCredito`: lo que decía la factura antes de descontar las notas de crédito. */
+  sinNotas?: { subtotal: number; iva: number; total: number };
+}
+
+/** Renglón de una nota de crédito: como el de la factura, con los talles si se saben (curva de la fila). */
+export interface RenglonNotaCredito extends RenglonFactura { talles?: TalleCantidad[] }
+export interface NotaCredito {
+  numero: string;
+  fecha: string;
+  /** Número de la factura a la que se aplica, tal como lo dice la nota. */
+  aplicadaA: string;
+  renglones: RenglonNotaCredito[];
+  subtotal: number;
+  iva: number;
+  percepciones: number;
+  total: number;
 }
 
 export interface Asignacion {
@@ -482,14 +503,88 @@ function elegirNotas(f: Factura, mapa: Map<string, LineaCodigo[]>, manual: strin
   return orden;
 }
 
+/** Cuentas de una nota de crédito (renglones, IVA, total) y que sea de esta factura. */
+export function cuentasNotaCredito(n: NotaCredito, f: Pick<Factura, 'numero'>): string[] {
+  const errores: string[] = [];
+  const nro = `Nota de crédito ${n.numero || '(sin número)'}`;
+  const sub = n.renglones.reduce((s, r) => s + c(r.total), 0);
+  if (Math.abs(sub - c(n.subtotal)) > TOL_TOTAL) errores.push(`${nro}: la suma de los renglones da ${fmt(p(sub))} y figura ${fmt(n.subtotal)}.`);
+  const iva = Math.round(c(n.subtotal) * IVA);
+  if (Math.abs(iva - c(n.iva)) > TOL_TOTAL) errores.push(`${nro}: IVA 21% corresponde ${fmt(p(iva))}, impreso ${fmt(n.iva)}.`);
+  const total = c(n.subtotal) + c(n.iva) + c(n.percepciones);
+  if (Math.abs(total - c(n.total)) > TOL_TOTAL_FINAL) errores.push(`${nro}: subtotal + impuestos da ${fmt(p(total))}, impreso ${fmt(n.total)}.`);
+  const solo = (x: string) => String(x ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  if (n.aplicadaA && f.numero && solo(n.aplicadaA) !== solo(f.numero)) errores.push(`${nro} dice que se aplica a la factura ${n.aplicadaA}, no a esta (${f.numero}).`);
+  return errores;
+}
+
+/**
+ * Descuenta las notas de crédito de cada factura (16-dic-2026, Grupo Blanco: «2 cv → 1, N/C x 1 módulo»).
+ * La factura queda con lo que se cobra de verdad (renglones, subtotal, IVA y total menos la nota; las percepciones
+ * no cambian) y el remito, si trae MÁS de lo que queda facturado, pierde lo de la nota (la curva que no vino).
+ * Los talles se restan con los de la nota; sin talles, del total del artículo.
+ */
+export function aplicarNotasCredito(facturas: Factura[], remitos?: Record<string, Remito | undefined>): { facturas: Factura[]; remitos?: Record<string, Remito | undefined> } {
+  const remOut = remitos ? { ...remitos } : undefined;
+  const out = facturas.map((f) => {
+    const notas = f.notasCredito ?? [];
+    if (!notas.length) return f;
+    const renglones = f.renglones.map((r) => ({ ...r }));
+    for (const n of notas) {
+      for (const x of n.renglones) {
+        const k = claveCodigo(x.codigo);
+        const r = renglones.find((y) => claveCodigo(y.codigo) === k);
+        if (!r) continue;
+        r.cantidad = Math.max(0, r.cantidad - x.cantidad);
+        r.total = p(c(r.total) - c(x.total));
+      }
+    }
+    const sumar = (campo: 'subtotal' | 'iva' | 'total') => notas.reduce((s, n) => s + c(n[campo]), 0);
+    const g: Factura = {
+      ...f, renglones: renglones.filter((r) => r.cantidad > 0 || c(r.total) !== 0),
+      subtotal: p(c(f.subtotal) - sumar('subtotal')), iva: p(c(f.iva) - sumar('iva')), total: p(c(f.total) - sumar('total')),
+      sinNotas: { subtotal: f.subtotal, iva: f.iva, total: f.total },
+    };
+    const rem = remOut?.[f.id];
+    if (rem && remOut) {
+      const renR = rem.renglones.map((x) => ({ ...x, talles: x.talles.map((t) => ({ ...t })) }));
+      for (const n of notas) {
+        for (const nr of n.renglones) {
+          const k = claveCodigo(nr.codigo);
+          const x = renR.find((y) => claveCodigo(y.codigo) === k);
+          if (!x) continue;
+          const facturado = renglones.filter((y) => claveCodigo(y.codigo) === k).reduce((s, y) => s + y.cantidad, 0);
+          let sobra = Math.min(nr.cantidad, x.cantidad - facturado);
+          if (sobra <= 0) continue;
+          if (x.talles.length && nr.talles?.length) {
+            for (const tn of nr.talles) {
+              const t = x.talles.find((y) => mismoTalle(y.talle, tn.talle));
+              if (!t) continue;
+              const q = Math.min(tn.cantidad, t.cantidad, sobra);
+              t.cantidad -= q; sobra -= q; x.cantidad -= q;
+            }
+            x.talles = x.talles.filter((t) => t.cantidad > 0);
+          } else if (!x.talles.length) x.cantidad -= sobra;
+        }
+      }
+      remOut[f.id] = { ...rem, renglones: renR.filter((x) => x.cantidad > 0) };
+    }
+    return g;
+  });
+  return { facturas: out, remitos: remOut };
+}
+
 export function controlAritmetico(f: Factura): ControlAritmetico {
   const errores: string[] = [];
   const sub = f.renglones.reduce((s, r) => s + c(r.total), 0);
   const subtotal = c(f.subtotal);
   if (Math.abs(sub - subtotal) > TOL_TOTAL) errores.push(`Subtotal: la suma de los renglones da ${fmt(p(sub))} y figura ${fmt(f.subtotal)}.`);
   const iva = Math.round(subtotal * IVA);
-  const caba = Math.round(subtotal * PERCEPCION_CABA);
-  const bsas = Math.round(subtotal * PERCEPCION_BSAS);
+  // Con notas de crédito descontadas, las percepciones siguen siendo las de la factura entera.
+  const baseP = f.sinNotas ? c(f.sinNotas.subtotal) : subtotal;
+  const caba = Math.round(baseP * PERCEPCION_CABA);
+  const bsas = Math.round(baseP * PERCEPCION_BSAS);
+  for (const n of f.sinNotas ? f.notasCredito ?? [] : []) errores.push(...cuentasNotaCredito(n, f));
   if (Math.abs(iva - c(f.iva)) > TOL_TOTAL) errores.push(`IVA 21%: corresponde ${fmt(p(iva))}, impreso ${fmt(f.iva)}.`);
   if (f.percepcionCaba && Math.abs(caba - c(f.percepcionCaba)) > TOL_TOTAL) errores.push(`Percepción IIBB CABA 5%: corresponde ${fmt(p(caba))}, impreso ${fmt(f.percepcionCaba)}.`);
   if (f.percepcionBsAs && Math.abs(bsas - c(f.percepcionBsAs)) > TOL_TOTAL) errores.push(`Percepción IIBB Bs.As. 6%: corresponde ${fmt(p(bsas))}, impreso ${fmt(f.percepcionBsAs)}.`);
@@ -651,6 +746,8 @@ export function analizarFacturas(
   for (const f of facturasIn) for (const r of f.renglones) anotar(r.codigo);
   for (const x of pedidosIn) for (const l of x.lineas) anotar(l.codigo);
   const canon = (s: string) => escritura.get(claveCodigo(s)) ?? normCodigo(s);
+  // Notas de crédito (Grupo Blanco): la factura y el remito quedan con lo que de verdad se cobra y llegó.
+  ({ facturas: facturasIn, remitos: remitosIn } = aplicarNotasCredito(facturasIn, remitosIn));
   const pedidos = pedidosIn.map((x) => ({ ...x, lineas: x.lineas.map((l) => ({ ...l, codigo: canon(l.codigo) })) }));
   const facturas = facturasIn.map((f) => ({ ...f, renglones: f.renglones.map((r) => ({ ...r, codigo: canon(r.codigo) })) }));
   const remitos = remitosIn && Object.fromEntries(Object.entries(remitosIn).map(([k, r]) => [k, r && { ...r, renglones: r.renglones.map((x) => ({ ...x, codigo: canon(x.codigo) })) }]));
@@ -777,7 +874,8 @@ export function analizarFacturas(
         if (!libres) continue; // código sin pedir: ya lo marca la factura
         for (const t of x.talles) {
           if (!(t.cantidad > 0)) continue;
-          const claves = [...libres.keys()].filter((k) => mismoTalle(k, t.talle));
+          // Una nota sin talles (talle '') acepta cualquier talle: se controla el total del artículo.
+          const claves = [...[...libres.keys()].filter((k) => k && mismoTalle(k, t.talle)), ...(libres.has('') ? [''] : [])];
           let resta = t.cantidad;
           for (const k of claves) {
             const toma = Math.min(resta, libres.get(k) ?? 0);
@@ -1110,12 +1208,29 @@ export function lineasPendienteNota(r: ResultadoFactura, nombrePedido: (id: stri
 }
 
 /** Texto para administración: la factura, el remito y si coincide con la nota de pedido. Solo informa. */
+/**
+ * Grupo Blanco (16-dic-2026, gax: «avisar como atención en el mail»): las notas de crédito aplicadas a la factura,
+ * con lo que queda a pagar. Vacío si no tiene.
+ */
+export function lineasNotaCredito(f: Factura): string[] {
+  const ncs = f.notasCredito ?? [];
+  if (!ncs.length) return [];
+  const out = ncs.map((n) => {
+    const u = n.renglones.reduce((s, x) => s + x.cantidad, 0);
+    const cods = [...new Set(n.renglones.map((x) => x.codigo))].join(', ');
+    return `⚠️ Atención: nota de crédito ${n.numero}${n.fecha ? ` del ${fechaAr(n.fecha)}` : ''} por ${fmt(n.total)} (${u} u. de ${cods}), aplicada a esta factura.`;
+  });
+  out.push(`Total de la factura ${fmt(f.sinNotas?.total ?? f.total)} menos la nota de crédito: a pagar ${fmt(f.total)}.`);
+  return out;
+}
+
 export function mensajePagos(r: ResultadoFactura, condicionesPago = '', nombrePedido: (id: string) => string = (id) => id, ingreso = ''): string {
   const f = r.factura;
   const remito = r.remito?.numero || f.remito;
   const vence = f.vencimiento ? `vence ${fechaAr(f.vencimiento).slice(0, 5)}` : f.condicionVenta ? f.condicionVenta : 'sin vencimiento';
   const lineas = [
-    `Factura ${f.numero} del ${fechaAr(f.fecha)}${remito ? `, remito ${remito}` : ''}: total ${fmt(f.total)}, ${vence}.`,
+    `Factura ${f.numero} del ${fechaAr(f.fecha)}${remito ? `, remito ${remito}` : ''}: total ${fmt(f.sinNotas?.total ?? f.total)}, ${vence}.`,
+    ...lineasNotaCredito(f),
     // El día que entró la mercadería (21-nov-2026, gax: «si al mail le podemos poner qué día entró»).
     ...(ingreso ? [`La mercadería entró el ${fechaAr(ingreso)}.`] : []),
     // Si casi nada sale de las notas, no se nombran como «el pedido» (24-nov-2026, factura 0016-00006439).

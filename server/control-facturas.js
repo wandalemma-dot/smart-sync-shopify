@@ -6,7 +6,7 @@
 // remito y la factura de la entrega, para ver después qué se cargó y cuándo.
 // Los archivos se leen en el navegador; acá solo se valida y se guarda el JSON.
 // No toca Shopify: la carga la hace el navegador por /api/shopify, con confirmación.
-export const PROVEEDORES = ['distrinando', 'id', 'family', 'target', 'ullua', 'reef', 'servant'];
+export const PROVEEDORES = ['distrinando', 'id', 'family', 'target', 'ullua', 'reef', 'servant', 'grupoblanco'];
 // «entregas»: planillas de Family (marketplace, sin factura). El resto, factura + remito + nota.
 const TIPOS = ['pedidos', 'facturas', 'asignaciones', 'recepciones', 'remitos', 'entregas'];
 const RE_ID = /^[A-Za-z0-9_.-]{1,80}$/;
@@ -97,7 +97,22 @@ export function limpiarFactura(f) {
     // Target (19-nov-2026): la empresa del grupo que factura y la comparación de precio por neto.
     ...(f?.emisor ? { emisor: txt(f.emisor, 40) } : {}),
     ...(f?.soloNeto === true ? { soloNeto: true } : {}),
+    // Grupo Blanco (16-dic-2026): notas de crédito aplicadas a esta factura (se descuentan en el control).
+    ...(Array.isArray(f?.notasCredito) && f.notasCredito.length ? { notasCredito: lista(f.notasCredito, 10).map(limpiarNotaCredito) } : {}),
     ...conIngreso(f),
+  };
+}
+
+/** Nota de crédito del proveedor aplicada a una factura: renglones (con talles si se saben) e importes. */
+function limpiarNotaCredito(n) {
+  return {
+    numero: txt(n?.numero, 40), fecha: fecha(n?.fecha), aplicadaA: txt(n?.aplicadaA, 40),
+    renglones: lista(n?.renglones, 200).map((r) => ({
+      codigo: txt(r?.codigo, 80), descripcion: txt(r?.descripcion), precioUnitario: num(r?.precioUnitario || 0),
+      bonificacion: num(r?.bonificacion || 0), cantidad: num(r?.cantidad || 0), total: num(r?.total || 0),
+      talles: talles(r?.talles),
+    })),
+    subtotal: num(n?.subtotal || 0), iva: num(n?.iva || 0), percepciones: num(n?.percepciones || 0), total: num(n?.total || 0),
   };
 }
 
@@ -189,7 +204,7 @@ export function limpiarEntrega(e) {
 // ---------------------------------------------------------------------------
 // Family desde el 11-nov; iD (Converse/Le Coq, a Martínez) desde el 12-nov-2026.
 // Distrinando (Reebok, a Martínez) desde el 13-nov-2026.
-const CARGAN = ['family', 'id', 'distrinando', 'target', 'ullua', 'reef', 'servant'];
+const CARGAN = ['family', 'id', 'distrinando', 'target', 'ullua', 'reef', 'servant', 'grupoblanco'];
 /** Marketplaces: sin factura de por medio, cada entrega es «entregas» (planilla, remito o factura en papel). */
 const MARKETPLACES = ['family', 'ullua', 'reef', 'servant'];
 const RE_COD_CARGA = /^[A-Z0-9][A-Z0-9._/-]{1,79}$/;

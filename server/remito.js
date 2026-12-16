@@ -417,6 +417,93 @@ export function normalizarServant(crudo) {
   };
 }
 
+// Grupo Blanco / Calzados Blanco SA (Timberland, 16-dic-2026, gax): factura, remito y nota de crédito en PAPEL.
+// Renglones de a pares por modelo: código interno …0010 (fila de talles chicos) y …0020 (talles grandes),
+// cantidad en CURVAS (cv) y unidades por curva. La app arma los talles con la curva (grupoBlanco.ts).
+const ESQUEMA_GRUPOBLANCO = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['tipo', 'numero', 'fecha', 'remito', 'aplicadaA', 'renglones', 'totalCurvas', 'totalUnidades', 'subtotal', 'iva', 'percepciones', 'total', 'dudas'],
+  properties: {
+    tipo: { type: 'string', enum: ['factura', 'remito', 'nota de credito'], description: 'Qué comprobante es: FACTURA, REMITO o NOTA DE CREDITO.' },
+    numero: { type: 'string', description: 'Número del comprobante tal como está impreso (por ejemplo 0023-00067567).' },
+    fecha: { type: 'string', description: 'Fecha del comprobante en formato AAAA-MM-DD, o vacío.' },
+    remito: { type: 'string', description: 'En una factura, el número de remito que menciona (por ejemplo 0024-00072167), o vacío.' },
+    aplicadaA: { type: 'string', description: 'En una nota de crédito, la factura a la que se aplica («Aplicado a: Fac A 0023 000000067626» → 0023-00067626), o vacío.' },
+    renglones: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['producto', 'codigo', 'descripcion', 'detalle', 'curvas', 'unidadesPorCurva', 'precio', 'bonificacion', 'importe'],
+        properties: {
+          producto: { type: 'string', description: 'Código interno de 12 cifras del principio del renglón (161104050010).' },
+          codigo: { type: 'string', description: 'El código que empieza con TB, sin la descripción (TB0A2K84AKA en «TB0A2K84AKA-EURO SPRINT»).' },
+          descripcion: { type: 'string', description: 'Lo que sigue al guion del código (EURO SPRINT).' },
+          detalle: { type: 'string', description: 'La línea de abajo del renglón tal cual (Timberland / CUERO / DK GREEN NUBUCK W CAMO / 39/45-1 2 2 1), o vacío.' },
+          curvas: { type: 'number', description: 'Cantidad en curvas (la que dice «cv»). En el remito, la cantidad impresa (no las correcciones a mano).' },
+          unidadesPorCurva: { type: 'number', description: 'Unidades por curva («Un.x Cv.», casi siempre 6). 0 si no figura.' },
+          precio: { type: 'number', description: 'Precio unitario de lista, sin $ ni separadores de miles (152.631,0526 → 152631.0526). 0 si no hay (remito).' },
+          bonificacion: { type: 'number', description: 'Porcentaje de bonificación del renglón (20% → 20). 0 si no hay.' },
+          importe: { type: 'number', description: 'Importe del renglón. 0 si no hay (remito).' },
+        },
+      },
+    },
+    totalCurvas: { type: 'number', description: 'Total de curvas impreso (Total cv), o 0.' },
+    totalUnidades: { type: 'number', description: 'Total de unidades impreso, o 0.' },
+    subtotal: { type: 'number', description: 'Subtotal (neto gravado) del pie, o 0.' },
+    iva: { type: 'number', description: 'IVA 21% del pie, o 0.' },
+    percepciones: { type: 'number', description: 'Suma de las percepciones de ingresos brutos (Perc IIBB Bs.As., CABA). 0 si no hay.' },
+    total: { type: 'number', description: 'Total del comprobante, o 0.' },
+    dudas: { type: 'array', items: { type: 'string' } },
+  },
+};
+
+const INSTRUCCIONES_GRUPOBLANCO = `Transcribí este comprobante de CALZADOS BLANCO S.A. (Grupo Blanco, marca Timberland): puede ser FACTURA, REMITO o NOTA DE CREDITO. Puede venir en varias fotos (páginas del mismo comprobante; si viene Original y Duplicado, transcribí una sola copia). La foto puede estar girada.
+Cada renglón es: código de 12 cifras | «TB… - DESCRIPCION» | cantidad con «cv» | unidades por curva | precio | bonificación % | importe. Debajo va una línea de detalle («Timberland / CUERO / COLOR / 39/45-1 2 2 1»).
+- El mismo modelo suele venir en DOS renglones seguidos (código terminado en 0010 y en 0020): transcribilos por separado, en el orden impreso.
+- Números sin $ ni separadores de miles: 152.631,0526 → 152631.0526; 1.465.258,10 → 1465258.10.
+- En el remito y en la nota de crédito puede haber correcciones a mano (tachaduras, «→ 1», «N/C»): transcribí lo IMPRESO y anotá la corrección en «dudas» con el código y la fila.
+- Recorré todos los renglones, también el primero y el último.
+Reglas:
+- No corrijas, no completes y no adivines. Si algo no se lee con seguridad, transcribí lo más probable y explicalo en «dudas».
+- No hagas cuentas para completar lo que no se lee: la app las controla.
+- Ignorá firmas y sellos.`;
+
+/** Normaliza un comprobante de Grupo Blanco. Las curvas, talles y cuentas se resuelven en la app (grupoBlanco.ts). */
+/** Precio de lista con 4 decimales: Grupo Blanco imprime 152.631,0526 y el costo sale de ahí (× 0,8). */
+const precio4 = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 && n <= 1e11 ? Math.round(n * 10000) / 10000 : 0;
+};
+
+export function normalizarGrupoBlanco(crudo) {
+  const dudas = (Array.isArray(crudo?.dudas) ? crudo.dudas : []).slice(0, 50).map((d) => txt(d, 300)).filter(Boolean);
+  const renglones = [];
+  for (const r of (Array.isArray(crudo?.renglones) ? crudo.renglones : []).slice(0, 300)) {
+    const codigo = txt(r?.codigo, 40).toUpperCase().replace(/\s+/g, '').replace(/-+$/, '');
+    if (!codigo) continue;
+    const bon = Number(r?.bonificacion);
+    const cv = Number(r?.curvas);
+    renglones.push({
+      producto: txt(r?.producto, 20).replace(/[^\d]/g, ''), codigo, descripcion: txt(r?.descripcion, 200), detalle: txt(r?.detalle, 200),
+      curvas: Number.isFinite(cv) && cv >= 0 && cv <= 10000 ? Math.round(cv * 100) / 100 : 0,
+      unidadesPorCurva: cant(r?.unidadesPorCurva), precio: precio4(r?.precio),
+      bonificacion: Number.isFinite(bon) && bon >= 0 && bon < 100 ? Math.round(bon * 100) / 100 : 0,
+      importe: importe(r?.importe),
+    });
+  }
+  const tipo = crudo?.tipo === 'remito' ? 'remito' : crudo?.tipo === 'nota de credito' ? 'nota de credito' : 'factura';
+  return {
+    tipo, numero: txt(crudo?.numero, 40),
+    fecha: /^\d{4}-\d{2}-\d{2}$/.test(String(crudo?.fecha || '')) ? crudo.fecha : '',
+    remito: txt(crudo?.remito, 40), aplicadaA: txt(crudo?.aplicadaA, 40),
+    renglones, totalCurvas: importe(crudo?.totalCurvas), totalUnidades: cant(crudo?.totalUnidades),
+    subtotal: importe(crudo?.subtotal), iva: importe(crudo?.iva), percepciones: importe(crudo?.percepciones), total: importe(crudo?.total),
+    dudas, origen: 'foto',
+  };
+}
+
 /** Normaliza el remito de Reef. La curva, los talles y los precios se resuelven en la app con la lista (reef.ts). */
 export function normalizarReef(crudo) {
   const dudas = (Array.isArray(crudo?.dudas) ? crudo.dudas : []).slice(0, 50).map((d) => txt(d, 300)).filter(Boolean);
@@ -468,25 +555,26 @@ export async function leerRemito({ fotos, cliente, tipo = 'remito', esperados })
   const esUllua = tipo === 'ullua';
   const esReef = tipo === 'reef';
   const esServant = tipo === 'servant';
+  const esGB = tipo === 'grupoblanco';
   const client = cliente || new Anthropic({ apiKey: claveEnv('ANTHROPIC_API_KEY') });
   const content = [
     ...validas.map((f) => ({ type: 'image', source: { type: 'base64', media_type: f.media, data: f.datos } })),
-    { type: 'text', text: esServant ? INSTRUCCIONES_SERVANT : esReef ? INSTRUCCIONES_REEF : esUllua ? INSTRUCCIONES_ULLUA : esFactura ? INSTRUCCIONES_FACTURA : esEntrega ? INSTRUCCIONES_ENTREGA : INSTRUCCIONES + ayudaEsperados(lista) },
+    { type: 'text', text: esGB ? INSTRUCCIONES_GRUPOBLANCO : esServant ? INSTRUCCIONES_SERVANT : esReef ? INSTRUCCIONES_REEF : esUllua ? INSTRUCCIONES_ULLUA : esFactura ? INSTRUCCIONES_FACTURA : esEntrega ? INSTRUCCIONES_ENTREGA : INSTRUCCIONES + ayudaEsperados(lista) },
   ];
   const respuesta = await client.beta.messages.create({
     model: process.env.ANTHROPIC_MODEL || MODELO_POR_DEFECTO,
     max_tokens: 16000,
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
-    output_config: { effort: process.env.ANTHROPIC_EFFORT || 'medium', format: { type: 'json_schema', schema: esServant ? ESQUEMA_SERVANT : esReef ? ESQUEMA_REEF : esUllua ? ESQUEMA_ULLUA : esFactura ? ESQUEMA_FACTURA : esEntrega ? ESQUEMA_ENTREGA : ESQUEMA } },
+    output_config: { effort: process.env.ANTHROPIC_EFFORT || 'medium', format: { type: 'json_schema', schema: esGB ? ESQUEMA_GRUPOBLANCO : esServant ? ESQUEMA_SERVANT : esReef ? ESQUEMA_REEF : esUllua ? ESQUEMA_ULLUA : esFactura ? ESQUEMA_FACTURA : esEntrega ? ESQUEMA_ENTREGA : ESQUEMA } },
     messages: [{ role: 'user', content }],
   });
   if (respuesta.stop_reason === 'refusal') throw falla('No se pudo leer la foto. Escribí el remito a mano.');
-  if (respuesta.stop_reason === 'max_tokens') throw falla(`${esFactura ? 'La factura' : esUllua ? 'El comprobante' : 'El remito'} es demasiado largo para leerlo de una vez: subí las fotos de a menos.`);
+  if (respuesta.stop_reason === 'max_tokens') throw falla(`${esGB ? 'El comprobante' : esFactura ? 'La factura' : esUllua ? 'El comprobante' : 'El remito'} es demasiado largo para leerlo de una vez: subí las fotos de a menos.`);
   const texto = (respuesta.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
   let crudo;
   try { crudo = JSON.parse(texto); } catch { throw falla('No se pudo leer la foto. Probá de nuevo o escribí el remito a mano.'); }
-  const leido = esServant ? normalizarServant(crudo) : esReef ? normalizarReef(crudo) : esUllua ? normalizarUllua(crudo) : esFactura ? normalizarFactura(crudo) : esEntrega ? normalizarEntrega(crudo) : normalizarRemito(crudo);
-  if (!leido.renglones.length) throw falla(`No encontré artículos en la foto. ¿Es ${esUllua ? 'el remito o la factura' : esFactura ? 'la factura' : esEntrega ? 'la planilla de entrega' : 'el remito'}? Probá con una foto más clara${esFactura ? '' : ' o escribilo a mano'}.`);
+  const leido = esGB ? normalizarGrupoBlanco(crudo) : esServant ? normalizarServant(crudo) : esReef ? normalizarReef(crudo) : esUllua ? normalizarUllua(crudo) : esFactura ? normalizarFactura(crudo) : esEntrega ? normalizarEntrega(crudo) : normalizarRemito(crudo);
+  if (!leido.renglones.length) throw falla(`No encontré artículos en la foto. ¿Es ${esGB ? 'la factura, el remito o la nota de crédito' : esUllua ? 'el remito o la factura' : esFactura ? 'la factura' : esEntrega ? 'la planilla de entrega' : 'el remito'}? Probá con una foto más clara${esFactura ? '' : ' o escribilo a mano'}.`);
   return leido;
 }

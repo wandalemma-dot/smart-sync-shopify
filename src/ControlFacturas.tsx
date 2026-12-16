@@ -20,6 +20,8 @@ import {
 import { filasPdf, leerFacturaDistrinando, leerFacturaId, leerPedidoAuto, leerTextoRemito, textoRemito, type HojaMarcada, type ItemPdf } from './utils/lectoresFacturas';
 import { esPedidoTarget, facturaTargetDeFoto, leerPedidoTarget, type FacturaFoto } from './utils/target';
 import { planCargaTarget, type ColorTarget } from './utils/cargaTarget';
+import { facturaGrupoBlancoDeFoto, notaCreditoGrupoBlancoDeFoto, remitoGrupoBlancoDeFoto, type ComprobanteGB } from './utils/grupoBlancoPapel';
+import { planCargaGrupoBlanco } from './utils/cargaGrupoBlanco';
 import { SepararColores } from './SepararColores';
 import { celdasVerdes, hojaVisible } from './utils/planillaVerde';
 import { consejoNota, fusionarPlanilla, marcasDeNota, type ConsejoNota, type MarcasNota, type NoEntro } from './utils/marcasPlanilla';
@@ -43,7 +45,12 @@ import {
   anotarEnPlanilla, comentarEnTrello, corregirEnPlanilla, moverEnTrello, probarPlanilla,
 } from './utils/entregasUi';
 
-type Prov = 'distrinando' | 'id' | 'family' | 'target' | 'ullua' | 'reef' | 'servant';
+type Prov = 'distrinando' | 'id' | 'family' | 'target' | 'ullua' | 'reef' | 'servant' | 'grupoblanco';
+/** Proveedores con nota de pedido y carga en Shopify desde la entrega (Grupo Blanco desde el 16-dic-2026). */
+const cargaEntDe = (p: Prov): p is 'id' | 'distrinando' | 'target' | 'grupoblanco' => p === 'id' || p === 'distrinando' || p === 'target' || p === 'grupoblanco';
+/** La factura llega en papel y se lee de una foto (Target, Grupo Blanco). */
+const facturaEnFoto = (p: Prov) => p === 'target' || p === 'grupoblanco';
+const nombreProv = (p: Prov) => (p === 'distrinando' ? 'Distrinando' : p === 'target' ? 'Target' : p === 'grupoblanco' ? 'Grupo Blanco' : 'ID');
 /** Marketplaces con su propia pantalla (ControlFamily): sin nota de pedido ni Trello de pendientes. */
 const esMarket = (p: Prov): p is 'family' | 'ullua' | 'reef' | 'servant' => p === 'family' || p === 'ullua' || p === 'reef' || p === 'servant';
 type PedidoGuardado = Pedido & { nroProveedor?: string; origen?: string; enlace?: string };
@@ -82,6 +89,7 @@ const PROVS: { id: Prov; nombre: string }[] = [
   { id: 'id', nombre: 'iD (Converse, Le Coq)' },
   { id: 'distrinando', nombre: 'Distrinando (Reebok, Kappa, Crocs)' },
   { id: 'target', nombre: 'Target (Discovery, Reebok, NBA…)' },
+  { id: 'grupoblanco', nombre: 'Grupo Blanco (Timberland)' },
   { id: 'family', nombre: 'Family (sin factura)' },
   { id: 'ullua', nombre: 'Ullua (Thrasher, Spitfire, DTS)' },
   { id: 'reef', nombre: 'Reef (New Arrecife)' },
@@ -257,10 +265,11 @@ function noEntroDeEntrega(facturaId: string, d: Datos, p: Prov): (NoEntro & { no
 function analizarControl(ctrl: (Pedido & { archivada?: boolean })[], d: Datos, p: Prov) {
   const conMarcas = (res: ReturnType<typeof analizarFacturas>) => ({ ...res, facturas: res.facturas.map((r) =>
     conNoLlego(r, codigosNoLlego(r.factura.id, d.cargas ?? {}, d.noLlego ?? {}), faltantesCarga(r.factura.id, d.cargas ?? {}, r, p === 'id'))) });
-  const opciones = { precioInforma: p === 'id' };
+  // Grupo Blanco (16-dic-2026): la nota trae la lista de la temporada y factura al precio del día, como iD.
+  const opciones = { precioInforma: p === 'id' || p === 'grupoblanco' };
   const res = conMarcas(analizarFacturas(ctrl, d.facturas, d.asignaciones, d.remitos, undefined, opciones));
   if (!ctrl.some((x) => x.archivada)) return res;
-  const cargaEnt = p === 'id' || p === 'distrinando' || p === 'target';
+  const cargaEnt = cargaEntDe(p);
   const abiertas = new Set(res.facturas.filter((r) => !(cargaEnt
     && entregaArchivada(r, estadoCargaFactura(r, d.cargas ?? {}, d.noLlego), d.archivo?.[r.factura.id]?.estado, p !== 'distrinando'))).map((r) => r.factura.id));
   return conMarcas(analizarFacturas(ctrl, d.facturas, d.asignaciones, d.remitos, abiertas, opciones));
@@ -443,7 +452,7 @@ export default function ControlFacturas() {
       const resF = analizarControl(ctrl, frescos, p);
       const rf = resF.facturas.find((x) => x.factura.id === facturaId);
       if (!rf) return [];
-      const carga = p === 'id' || p === 'distrinando' || p === 'target' ? estadoCargaFactura(rf, frescos.cargas ?? {}, frescos.noLlego) : null;
+      const carga = cargaEntDe(p) ? estadoCargaFactura(rf, frescos.cargas ?? {}, frescos.noLlego) : null;
       const cerrada = entregaArchivada(rf, carga, frescos.archivo?.[facturaId]?.estado, p !== 'distrinando');
       const pend = listasDePendientes(listas, frescos.listasTrello);
       const consejosDe = (tarjeta: string) => ctrl.filter((x) => tarjetaDeNota(x) === tarjeta).map((x) => {
@@ -510,7 +519,7 @@ export default function ControlFacturas() {
       const { filas, hoja } = leerHoja(buf, extra.copia?.fecha || hoyAr(), extra.bajado);
       const auto = leerPedidoAuto(filas, '', nombre, fecha, hoja);
       if (auto.proveedor !== prov) {
-        const otro = auto.proveedor === 'id' ? 'iD' : 'Distrinando';
+        const otro = auto.proveedor === 'id' ? 'iD' : auto.proveedor === 'grupoblanco' ? 'Grupo Blanco' : 'Distrinando';
         return { mensajes: [`${archivo}: parece de ${otro}; cambiá el proveedor arriba.`], descartado: `es un pedido de ${otro}` };
       }
       r = auto;
@@ -861,13 +870,58 @@ export default function ControlFacturas() {
     try {
       // Los códigos de la factura, para que la lectura no se saltee renglones (25-nov-2026, factura 0011-00140160).
       const f = factura ?? datos.facturas.find((x) => x.id === facturaId);
-      const remito = await leerFotos<Remito>(files, 'remito', [...new Set((f?.renglones ?? []).map((x) => x.codigo))]);
+      const codigos = [...new Set((f?.renglones ?? []).map((x) => x.codigo))];
+      let remito: Remito;
+      if (prov === 'grupoblanco') {
+        // Grupo Blanco (16-dic-2026): renglones por curva; los talles salen de la fila (0010 chicos, 0020 grandes).
+        const comp = await leerFotos<ComprobanteGB>(await comoFotos(files), 'grupoblanco', codigos);
+        if (comp.tipo !== 'remito') throw new Error(`esa foto parece ${comp.tipo === 'factura' ? 'una factura' : 'una nota de crédito'}, no el remito.`);
+        remito = remitoGrupoBlancoDeFoto(comp).remito;
+      } else remito = await leerFotos<Remito>(files, 'remito', codigos);
       await api({ proveedor: prov, accion: 'guardarRemito', facturaId, remito });
       const u = remito.renglones.reduce((s, r) => s + r.cantidad, 0);
       return [`Remito ${remito.numero || ''} leído de la foto: ${remito.renglones.length} artículos, ${u} unidades.${remito.dudas?.length ? ' Revisá las dudas que marqué.' : ''}`];
     } catch (e) {
       return [`No pude leer la foto del remito: ${mensaje(e)} Abrí la entrega y escribilo con «✏️ Escribirlo».`];
     } finally { setOcupado(''); }
+  }
+
+  /**
+   * Grupo Blanco (16-dic-2026, gax: «la nota de crédito en la entrega, podés darme a elegir a poner la nota de
+   * crédito»): se lee la foto de la nota de crédito y queda en la factura. El control descuenta sus renglones de la
+   * factura y del remito (lo que se carga), y el mail a administración la avisa como «Atención».
+   */
+  async function agregarNotaCredito(facturaId: string, files: File[]) {
+    const p = prov;
+    setOcupado('Leyendo la foto de la nota de crédito… (puede tardar un minuto)');
+    const nuevos: string[] = [];
+    try {
+      const f = datos.facturas.find((x) => x.id === facturaId);
+      if (!f) throw new Error('no encontré la factura.');
+      const comp = await leerFotos<ComprobanteGB>(await comoFotos(files), 'grupoblanco', [...new Set(f.renglones.map((x) => x.codigo))]);
+      if (comp.tipo !== 'nota de credito') throw new Error(`esa foto parece ${comp.tipo === 'factura' ? 'una factura' : 'un remito'}, no una nota de crédito.`);
+      const { nota, avisos: av } = notaCreditoGrupoBlancoDeFoto(comp);
+      if (!nota.numero) throw new Error('no encontré el número de la nota de crédito en la foto.');
+      const dig = (x: string) => x.replace(/\D/g, '').replace(/^0+/, '');
+      if (nota.aplicadaA && dig(nota.aplicadaA) !== dig(f.numero)) av.unshift(`La nota de crédito dice que se aplica a la factura ${nota.aplicadaA}, no a la ${f.numero}. Revisá que sea la entrega correcta.`);
+      const otras = (f.notasCredito ?? []).filter((n) => n.numero !== nota.numero);
+      await api({ proveedor: p, accion: 'guardarFactura', factura: { ...f, notasCredito: [...otras, nota] } });
+      soltarPlan(facturaId);
+      const u = nota.renglones.reduce((t, x) => t + x.cantidad, 0);
+      nuevos.push(`Nota de crédito ${nota.numero} guardada: ${u} u. por ${fmt(nota.total)}. Ya está descontada de la factura y de lo que se carga.`, ...av);
+    } catch (e) { nuevos.push(`No pude leer la nota de crédito: ${mensaje(e)}`); }
+    finally { setOcupado(''); }
+    if (!sigue(p)) return;
+    await recargar();
+    setAvisos(nuevos);
+    setAbierta(facturaId);
+  }
+
+  async function quitarNotaCredito(facturaId: string, numero: string) {
+    const f = datos.facturas.find((x) => x.id === facturaId);
+    if (!f || !confirm(`¿Sacar la nota de crédito ${numero} de esta factura?`)) return;
+    soltarPlan(facturaId);
+    await guardar({ accion: 'guardarFactura', factura: { ...f, notasCredito: (f.notasCredito ?? []).filter((n) => n.numero !== numero) } });
   }
 
   // -------------------------------------------------------------------------
@@ -882,7 +936,7 @@ export default function ControlFacturas() {
     setOcupado('Busco los artículos en Shopify para armar la carga…');
     try {
       const d = await api(undefined, p);
-      const dis = p === 'distrinando' || p === 'target';
+      const dis = p === 'distrinando' || p === 'target' || p === 'grupoblanco';
       // iD: lo que no entró de las notas de esta entrega (17-nov-2026, gax). Se leen también esos productos para
       // mostrar las ventas que lo esperan.
       const faltan = dis ? [] : noEntroDeEntrega(r.factura.id, d, p);
@@ -920,7 +974,9 @@ export default function ControlFacturas() {
       for (const [t, y] of Object.entries(x)) fijas[t] = y.queda;
       b.cantidades.set(c, { ...(b.cantidades.get(c) ?? {}), ...fijas });
     }
-    const plan: PlanCarga = b.prov === 'distrinando'
+    const plan: PlanCarga = b.prov === 'grupoblanco'
+      ? { ...planCargaGrupoBlanco(b.r, b.estado, b.cargas, new Map(b.cantidades), new Map(b.destinos), new Map(b.skus)), quitados: [...b.quitados] }
+      : b.prov === 'distrinando'
       ? { ...planCargaDistrinando(b.r, b.estado, b.cargas, b.pedidos, new Map(b.tablas), new Map(b.cantidades), new Map(b.destinos), new Map(b.skus)), quitados: [...b.quitados] }
       : { ...planCargaId(b.r, b.estado, b.cargas, new Map(b.modos), new Map(b.cantidades), new Map(b.packs), new Map(b.tablas), new Map(b.destinos)), quitados: [...b.quitados],
         ...(b.noEntraron ? { noEntraron: b.noEntraron } : {}) };
@@ -1205,16 +1261,25 @@ export default function ControlFacturas() {
   /** Nueva entrega: factura (PDF) + fotos del remito. La nota de pedido se busca sola en Trello. */
   async function controlarEntrega() {
     const p = prov;
-    const archivosFactura = p === 'target' ? fotosFactura : nuevaFactura ? [nuevaFactura] : [];
+    const archivosFactura = facturaEnFoto(p) ? fotosFactura : nuevaFactura ? [nuevaFactura] : [];
     if (!archivosFactura.length) return;
     const nombreArchivo = archivosFactura.map((f) => f.name).join(', ');
     const nuevos: string[] = [];
     let factura: Factura;
     let av: string[];
     let paraTrello = archivosFactura;
-    setOcupado(p === 'target' ? 'Leyendo la foto de la factura… (puede tardar un minuto)' : 'Leyendo la factura…');
+    setOcupado(facturaEnFoto(p) ? 'Leyendo la foto de la factura… (puede tardar un minuto)' : 'Leyendo la factura…');
     try {
-      if (p === 'target') {
+      if (p === 'grupoblanco') {
+        // Grupo Blanco (16-dic-2026): factura en papel, por curva; se lee de la foto y se controlan sus cuentas.
+        paraTrello = await comoFotos(archivosFactura);
+        const comp = await leerFotos<ComprobanteGB>(paraTrello, 'grupoblanco');
+        if (comp.tipo !== 'factura') throw new Error(`esa foto parece ${comp.tipo === 'remito' ? 'un remito: subilo en «2 · Foto del remito»' : 'una nota de crédito: agregala en la entrega, con «➕ Nota de crédito»'}.`);
+        const leida = facturaGrupoBlancoDeFoto(comp);
+        if (!leida.factura.numero) throw new Error('no encontré el número de la factura en la foto.');
+        factura = { ...leida.factura, id: `F-GB-${slug(leida.factura.numero)}` };
+        av = leida.avisos;
+      } else if (p === 'target') {
         // Target (19-nov-2026): la factura llega en fotos; se lee como el remito y se controlan sus cuentas.
         paraTrello = await comoFotos(archivosFactura);
         const leida = facturaTargetDeFoto(await leerFotos<FacturaFoto>(paraTrello, 'factura'));
@@ -1238,7 +1303,7 @@ export default function ControlFacturas() {
       await api({ proveedor: p, accion: 'guardarFactura', factura });
       nuevos.push(`Factura ${factura.emisor ? `${factura.emisor} ` : ''}${factura.numero} ${ya ? 'actualizada (ya estaba cargada)' : 'guardada'}: ${factura.renglones.length} renglones.`, ...av);
     } catch (e) { setAvisos([`${nombreArchivo}: ${mensaje(e)}`]); return; }
-    if (p === 'target') for (const f of paraTrello) fotosDeFactura.current.add(f);
+    if (facturaEnFoto(p)) for (const f of paraTrello) fotosDeFactura.current.add(f);
     recordar(factura.id, [...paraTrello, ...nuevasFotos], false);
     if (nuevasFotos.length) nuevos.push(...await remitoDeFotos(factura.id, nuevasFotos, factura));
     if (!sigue(p)) return;
@@ -1284,18 +1349,20 @@ export default function ControlFacturas() {
   const excelTrello = Object.entries(datos.trelloVistos).filter(([k]) => /^[a-f0-9]{24}$/.test(k)).map(([, v]) => v);
   const facturasRes = [...res.facturas].reverse();
   // Entregas con la carga terminada: van al apartado verde (14-nov-2026, gax: «que quede como en archivadas»).
-  const cargaEnt = prov === 'id' || prov === 'distrinando' || prov === 'target';
-  const hayFactura = prov === 'target' ? fotosFactura.length > 0 : !!nuevaFactura;
+  const cargaEnt = cargaEntDe(prov);
+  const hayFactura = facturaEnFoto(prov) ? fotosFactura.length > 0 : !!nuevaFactura;
   const esCerrada = (r: ResultadoFactura) => cargaEnt && planCarga?.entregaId !== r.factura.id
     && entregaArchivada(r, estadoCargaFactura(r, datos.cargas ?? {}, datos.noLlego), datos.archivo?.[r.factura.id]?.estado, prov !== 'distrinando');
   const cerradasEnt = facturasRes.filter(esCerrada);
   const abiertas = facturasRes.filter((r) => !esCerrada(r));
-  const tarjeta = (r: ResultadoFactura) => <TarjetaEntrega key={r.factura.id} r={r} esId={prov === 'id'} naranja={prov === 'id' || prov === 'target'} abierta={abierta === r.factura.id}
+  const tarjeta = (r: ResultadoFactura) => <TarjetaEntrega key={r.factura.id} r={r} esId={prov === 'id'} naranja={prov === 'id' || prov === 'target' || prov === 'grupoblanco'} abierta={abierta === r.factura.id}
       onAbrir={() => setAbierta(abierta === r.factura.id ? null : r.factura.id)} pedidos={pedidosOrd} cerradas={cerradas} nombrePedido={nombrePedido}
       manual={datos.asignaciones[r.factura.id] || []} condiciones={condiciones} ocupado={!!ocupado}
       onIngreso={(fecha) => guardar({ accion: 'guardarIngreso', facturaId: r.factura.id, fecha })}
       onPlanilla={cargaEnt ? () => corregirPlanilla(r) : undefined}
-      mailsAdmin={datos.mailsAdmin ?? { para: [], copia: [] }} proveedor={prov === 'distrinando' ? 'Distrinando' : prov === 'target' ? 'Target' : 'ID'} separarColores={prov === 'target'}
+      mailsAdmin={datos.mailsAdmin ?? { para: [], copia: [] }} proveedor={nombreProv(prov)} separarColores={prov === 'target'}
+      onNotaCredito={prov === 'grupoblanco' ? (f) => agregarNotaCredito(r.factura.id, f) : undefined}
+      onQuitarNotaCredito={prov === 'grupoblanco' ? (numero) => quitarNotaCredito(r.factura.id, numero) : undefined}
       onAsignar={async (ids) => { const p = prov; if (await guardar({ accion: 'guardarAsignacion', facturaId: r.factura.id, pedidos: ids })) await avanzarYAvisar(p, r.factura.id); }}
       onBorrar={() => confirm(`¿Borrar la entrega de la factura ${r.factura.numero}? Se borran también el remito y lo que contó el depósito.`) && guardar({ accion: 'borrarFactura', id: r.factura.id })}
       onDeposito={() => { setFacturaDeposito(r.factura.id); setVista('deposito'); }}
@@ -1313,7 +1380,9 @@ export default function ControlFacturas() {
         onQuitar: (codigo, quitar) => quitarArticulo(r.factura.id, codigo, quitar),
         onArmar: () => armarCarga(r), onConfirmar: (e) => planCarga && confirmarCarga(r, planCarga, e),
         onCancelar: () => setPlanCarga(null), onLiberar: (codigo, c) => liberarCarga(r.factura.id, codigo, c), onCantidad: cantidadCarga,
-        ...(prov === 'id' ? { onPack: packCarga, onTabla: tablaCarga, onTalleId: destinoCarga, explicacion: EXPLICA_ID } : prov === 'target' ? { onColores: coloresCarga, explicacion: EXPLICA_TARGET } : {
+        ...(prov === 'id' ? { onPack: packCarga, onTabla: tablaCarga, onTalleId: destinoCarga, explicacion: EXPLICA_ID } : prov === 'target' ? { onColores: coloresCarga, explicacion: EXPLICA_TARGET }
+          : prov === 'grupoblanco' ? { onDestino: destinoCarga, onSku: skuCarga, onQuitarTalle: quitarTalle, talleAr: true,
+            onMailSolo: () => planCarga && armarMailTalles(r, planCarga, [], prov), explicacion: EXPLICA_GB } : {
           onTabla: tablaCarga, onDestino: destinoCarga, onSku: skuCarga, onQuitarTalle: quitarTalle,
           onMailSolo: () => planCarga && armarMailTalles(r, planCarga, [], prov), explicacion: EXPLICA_DISTRINANDO,
         }),
@@ -1383,7 +1452,7 @@ export default function ControlFacturas() {
           <div style={{ border: '1px solid rgba(99,102,241,0.55)', borderRadius: 10, padding: '12px 14px', background: 'rgba(99,102,241,0.08)', marginBottom: 16 }}>
             <strong style={{ fontSize: '1rem' }}>Nueva entrega</strong>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
-              {prov === 'target'
+              {facturaEnFoto(prov)
                 ? <><Archivo etiqueta="1 · 🧾 Foto de la factura" accept="image/*,.pdf" multiple disabled={!!ocupado} onArchivos={(f) => setFotosFactura(f)} />
                   <span style={{ fontSize: '0.82rem', opacity: fotosFactura.length ? 1 : 0.5 }}>{fotosFactura.length ? `✔ ${fotosFactura.length} archivo(s)` : 'sin elegir'}</span></>
                 : <><Archivo etiqueta="1 · 🧾 Factura (PDF)" accept=".pdf" disabled={!!ocupado} onArchivos={(f) => setNuevaFactura(f[0])} />
@@ -1408,7 +1477,7 @@ export default function ControlFacturas() {
                 <button style={{ ...enlace, margin: '4px 0' }} onClick={() => setVerCerrada(null)}>▴ Achicar</button>
                 {tarjeta(r)}
               </div>
-              : <FilaCerrada key={r.factura.id} r={r} naranja={prov === 'id' || prov === 'target'} enShopify={estadoCargaFactura(r, datos.cargas ?? {}, datos.noLlego)} manual={datos.archivo?.[r.factura.id]?.estado === 'cerrada'}
+              : <FilaCerrada key={r.factura.id} r={r} naranja={prov === 'id' || prov === 'target' || prov === 'grupoblanco'} enShopify={estadoCargaFactura(r, datos.cargas ?? {}, datos.noLlego)} manual={datos.archivo?.[r.factura.id]?.estado === 'cerrada'}
                 ventas={prov === 'id' ? ventasPasadasEntrega(r.factura.id, datos.cargas ?? {}, datos.yaSumado).length : 0}
                 ocupado={!!ocupado} onVer={() => setVerCerrada(r.factura.id)} onAbrir={() => archivar(r, 'abierta')} />)}
           </details>}
@@ -1505,10 +1574,13 @@ function estadoRenglon(x: ControlRenglon, nombrePedido: (id: string) => string, 
 
 
 const EXPLICA_ID = 'Lo que llegó (el remito, menos lo que salió para órdenes con la marca «-1») se SUMA al stock de Martínez; lo que ya está vendido en iD se suma igual y esa venta pasa sola a prepararse desde Martínez. El stock de iD lo lleva la sincronización. Antes de sumar, el costo de la factura va a los talles que llegan y a los que están en 0 en Martínez (si un talle que llega ya tenía stock, lleva el promedio ponderado), y si el margen no llega al 50% hay que poner un precio nuevo para toda la curva. Lo que viene en packs (X6 en la factura, en el nombre de Shopify o en la lista de packs de la plantilla de iD) se carga por unidad, con el costo dividido. Una zapatilla Converse sin la etiqueta TABLA DE TALLE no se carga hasta que elijas su tabla (mirá la caja): la elegida se agrega a las etiquetas. Los productos que no están en Shopify se crean desde Sincronización.';
+const EXPLICA_GB = 'Lo que llegó (el remito, con la nota de crédito ya descontada) se SUMA al stock de Martínez, talle por talle (la curva de cada fila: la de arriba son los talles chicos y la de abajo los grandes). Escaneá el código de la caja en la columna SKU de cada talle: si lo dejás vacío, el talle se crea sin SKU y lo completás después en Shopify. Los que no están en Shopify se crean (activos y en Point of Sale) con foto obligatoria, marca Timberland, precio = lista de la factura × 1,90 (el margen se calcula antes de la bonificación) y costo = lista menos el 20%. Los que ya están suman stock y costo nuevo (promedio ponderado si ya había stock); si el precio no llega a lista × 1,90 hay que poner uno nuevo para toda la curva.';
 const EXPLICA_TARGET = 'Lo que llegó (el remito) se SUMA al stock de Martínez. Target no trae talles: un producto por código. Los que no están en Shopify se crean (activos y en Point of Sale) con el nombre de la factura (lo podés cambiar), la marca del producto, las etiquetas «Target» y el código, SKU = código, precio = lista × 2 y costo = lista menos la bonificación de esa factura. Si un artículo viene en varios colores, tocá «🎨 Viene en varios colores»: cada color se crea como un producto aparte (nombre + color, SKU código-COLOR) y la suma de los colores tiene que dar lo que llegó. Los que ya están (con la etiqueta «Target») suman stock y costo nuevo (promedio ponderado si ya había stock); si el precio no llega a la lista × 2 hay que poner uno nuevo.';
 const EXPLICA_DISTRINANDO = 'Lo que llegó (el remito) se SUMA al stock de Martínez. Cada talle US entra en el talle de Shopify que da el SKU del proveedor, el AR que informa la nota o la tabla de talle que elijas; al lado de cada talle podés escribir otro si entró en otro. La tabla elegida se agrega a las etiquetas. Los talles que no existen se crean (SKU del proveedor, precio de la curva, costo de la factura) y los modelos nuevos se crean con precio Reebok (Mayorista × 1,8755, terminado en 999). Antes de sumar, el costo de la factura va a los talles que llegan y a los que están en 0 en Martínez (con stock: promedio ponderado). Por ahora solo Reebok calzado.';
 
-function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, manual, condiciones, ocupado, onAsignar, onBorrar, onDeposito, onFotos, onGuardarRemito, onBorrarRemito, onNota, onTrello, recordados, onSubirTrello, informe, onRecargarBorrada, res, todas, consejos, carga, mailsAdmin, proveedor, naranja, esId, onIngreso, onPlanilla, separarColores }: {
+function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, manual, condiciones, ocupado, onAsignar, onBorrar, onDeposito, onFotos, onGuardarRemito, onBorrarRemito, onNota, onTrello, recordados, onSubirTrello, informe, onRecargarBorrada, res, todas, consejos, carga, mailsAdmin, proveedor, naranja, esId, onIngreso, onPlanilla, separarColores, onNotaCredito, onQuitarNotaCredito }: {
+  /** Grupo Blanco: agregar la foto de una nota de crédito a la factura, o sacarla. */
+  onNotaCredito?: (f: File[]) => void; onQuitarNotaCredito?: (numero: string) => void;
   /** Target: separar por colores lo ya cargado (21-nov-2026). */
   separarColores?: boolean;
   /** Para el mail a administración (se abre en Gmail con un toque). */
@@ -1549,6 +1621,8 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
     /** Distrinando: SKU a mano, quitar un talle agregado y armar el mail sin cargar. */
     onSku?: (codigo: string, talle: string, sku: string) => void; onQuitarTalle?: (codigo: string, talle: string) => void;
     onMailSolo?: () => void;
+    /** Grupo Blanco: los talles ya vienen en talle argentino. */
+    talleAr?: boolean;
     /** Sacar un artículo que no llegó, o volver a agregarlo (queda guardado). */
     onQuitar: (codigo: string, quitar: boolean) => void;
   };
@@ -1592,7 +1666,16 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
       </div>
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-        <Parte ok titulo="Factura" detalle={`${f.renglones.length} artículos`} />
+        <Parte ok titulo="Factura" detalle={`${f.renglones.length} artículos${f.notasCredito?.length ? ` · con nota de crédito (a pagar ${fmt(f.total)})` : ''}`}>
+          {onNotaCredito && <>
+            {(f.notasCredito ?? []).map((n) => <span key={n.numero} style={{ fontSize: '0.8rem', color: '#fbbf24' }}>
+              ⚠️ NC {n.numero}: {n.renglones.reduce((t, x) => t + x.cantidad, 0)} u. · {fmt(n.total)}
+              {onQuitarNotaCredito && !hayCargas && <button style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer' }} disabled={ocupado} title="Sacar esta nota de crédito"
+                onClick={() => onQuitarNotaCredito(n.numero)}>✕</button>}
+            </span>)}
+            <Archivo etiqueta="➕ Nota de crédito (foto)" accept="image/*,.pdf" multiple disabled={ocupado} estilo={botonChico} onArchivos={onNotaCredito} />
+          </>}
+        </Parte>
         <Parte ok={!r.faltaRemito} titulo="Remito" detalle={r.remito ? `${r.remito.numero || ''} · ${unidadesRemito} u.${r.remito.origen === 'foto' ? ' (de la foto)' : ''}` : 'falta'}>
           {r.faltaRemito && <Archivo etiqueta="📷 Subir foto" accept="image/*" multiple disabled={ocupado} estilo={botonChico} onArchivos={onFotos} />}
           <button style={botonChico} onClick={() => (editando ? setEditando(false) : abrirEditor())}>{r.remito ? '✏️ Ver o corregir' : '✏️ Escribirlo'}</button>
@@ -1691,7 +1774,7 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
       {carga?.plan && <PanelCarga plan={carga.plan} ocupado={ocupado} onConfirmar={carga.onConfirmar} onCancelar={carga.onCancelar} sucursal={SUCURSAL_CARGA_ID}
         onCantidad={carga.onCantidad} onTabla={carga.onTabla} onDestino={carga.onDestino} onTalleId={carga.onTalleId} sinTildar
         onSku={carga.onSku} onQuitarTalle={carga.onQuitarTalle} onQuitar={carga.onQuitar} onMailSolo={carga.onMailSolo} onPack={carga.onPack} onColores={carga.onColores}
-        explicacion={carga.explicacion} />}
+        talleAr={carga.talleAr} explicacion={carga.explicacion} />}
       <TarjetasTrello ids={r.pedidosCubiertos} pedidos={pedidos}>
         {recordados > 0 && <button style={{ ...botonChico, padding: '1px 8px' }} disabled={ocupado} title="Adjunta la factura y las fotos del remito que subiste recién a la tarjeta de Trello"
           onClick={() => onSubirTrello()}>📎 Subir factura y remito a Trello ({recordados})</button>}
