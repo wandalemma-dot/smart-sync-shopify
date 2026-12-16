@@ -6,8 +6,8 @@ import {
   colorDeDetalle, costoGrupoBlanco, curvaRenglon, facturaGrupoBlancoDeFoto, notaCreditoGrupoBlancoDeFoto, numeroGrupoBlanco,
   precioGrupoBlanco, remitoGrupoBlancoDeFoto, type ComprobanteGB, type RenglonGB,
 } from '../grupoBlancoPapel';
-import { analizarFacturas, aplicarNotasCredito, lineasNotaCredito, mensajePagos, type Factura } from '../controlFacturas';
-import { esPedidoGrupoBlanco, leerPedidoAuto, leerPedidoGrupoBlanco } from '../lectoresFacturas';
+import { analizarFacturas, aplicarNotasCredito, facturadoMasCaro, lineasNotaCredito, mensajePagos, type Factura } from '../controlFacturas';
+import { esPedidoGrupoBlanco, leerPedidoAuto, leerPedidoGrupoBlanco, notaSinTallesGB } from '../lectoresFacturas';
 import { planCargaGrupoBlanco, tipoGrupoBlanco, tituloGrupoBlanco } from '../cargaGrupoBlanco';
 import type { AltaFamily, ReposicionFamily } from '../cargaFamily';
 import type { EstadoCargaId, ProductoId } from '../cargaId';
@@ -104,15 +104,65 @@ describe('nota de pedido (Excel «CODIGO ART»)', () => {
     ['TB0BBBB1BBB', 'OTRA', 'NEGRO', 'WOMEN', 6, 1, 6, 90000],
     ['TB0CCCC1CCC', 'SIN PEDIR', 'AZUL', 'MEN', 12, '', '', 80000],
   ];
-  it('módulo de hombre de 12 = curva 1,2,2,3,2,1,1; el resto sin talles', () => {
+  it('la nota pide módulos: cada modelo va sin talles (se compara el total)', () => {
     expect(esPedidoGrupoBlanco(filas)).toBe(true);
     const { pedido } = leerPedidoGrupoBlanco(filas, 'P1', 'nota', '2026-11-20');
-    const a = pedido.lineas.filter((l) => l.codigo === 'TB0AAAA1AAA');
-    expect(a.map((l) => `${l.talle}×${l.cantidad}`)).toEqual(['39×2', '40×4', '41×4', '42×6', '43×4', '44×2', '45×2']);
-    expect(a[0]).toMatchObject({ precioLista: 150000, descuento: 20 });
+    expect(pedido.lineas.find((l) => l.codigo === 'TB0AAAA1AAA')).toMatchObject({ talle: '', cantidad: 24, precioLista: 150000, descuento: 20 });
+    expect(pedido.lineas.filter((l) => l.codigo === 'TB0AAAA1AAA')).toHaveLength(1);
     expect(pedido.lineas.find((l) => l.codigo === 'TB0BBBB1BBB')).toMatchObject({ talle: '', cantidad: 6 });
     expect(pedido.lineas.some((l) => l.codigo === 'TB0CCCC1CCC')).toBe(false);
     expect(leerPedidoAuto(filas, 'P1', 'nota', '2026-11-20').proveedor).toBe('grupoblanco');
+  });
+
+  // 16-dic-2026, gax: «me aparecen que estas no están pedidas y sí están pedidas» (factura 0023-00067567): el remito
+  // traía otra curva que la de gax y el control decía «llegaron talles que no se pidieron».
+  it('otra curva en el remito no es «talles que no se pidieron»; la nota vieja por talle se junta', () => {
+    const otra = comp('factura', [
+      ren('100000000010', 'TB0AAAA1AAA', 2, 150000, D10), ren('100000000020', 'TB0AAAA1AAA', 2, 150000, 'Timberland / CUERO / X / 39/45-1 3 1 1'),
+    ]);
+    const factura: Factura = { ...facturaGrupoBlancoDeFoto(otra).factura, id: 'F-GB-2' };
+    const remito = remitoGrupoBlancoDeFoto(comp('remito', otra.renglones)).remito;
+    const { pedido } = leerPedidoGrupoBlanco(filas, 'P1', 'nota', '2026-11-20');
+    const vieja = { ...pedido, lineas: [3, 2, 1].map((n, i) => ({ ...pedido.lineas[0], sku: `TB0AAAA1AAA-${40 + i}`, talle: String(40 + i), cantidad: n * 4, ...(i === 0 ? { entregado: 12, entregadoDesde: '2026-12-01' } : {}) })) };
+    const junta = notaSinTallesGB(vieja);
+    expect(junta.lineas).toHaveLength(1);
+    expect(junta.lineas[0]).toMatchObject({ codigo: 'TB0AAAA1AAA', talle: '', cantidad: 24, entregado: 12, entregadoDesde: '2026-12-01' });
+    for (const nota of [pedido, junta]) {
+      const r = analizarFacturas([{ ...nota, lineas: nota.lineas.filter((l) => l.codigo === 'TB0AAAA1AAA').map(({ entregado: _e, entregadoDesde: _d, ...l }) => l) }], [factura], {}, { 'F-GB-2': remito }).facturas[0];
+      expect(r.motivos.join(' ')).not.toMatch(/TALLES|SIN PEDIR|NO PEDIDO/);
+    }
+  });
+});
+
+// 16-dic-2026, gax: «el precio de pedido está más caro… no se puede proceder con la carga… hay que reclamarle al proveedor».
+describe('facturado más caro que la nota', () => {
+  it('sin precioInforma es reclamo y facturadoMasCaro da lo de más', () => {
+    const factura: Factura = { ...facturaGrupoBlancoDeFoto(FACTURA).factura, id: 'F-GB-3' };
+    const remito = remitoGrupoBlancoDeFoto(comp('remito', FACTURA.renglones)).remito;
+    const nota = { id: 'P', nombre: 'nota', fecha: '2026-11-20', lineas: [{ codigo: 'TB0AAAA1AAA', sku: 'TB0AAAA1AAA', talle: '', cantidad: 24, descripcion: '', unidadesPorUdm: 1, precioLista: 145000, descuento: 20 }] };
+    const r = analizarFacturas([nota], [factura], {}, { 'F-GB-3': remito }).facturas[0];
+    expect(facturadoMasCaro(r)).toBe(96000); // (150.000 − 145.000) × 0,8 × 24
+    expect(r.motivos.join(' ')).toMatch(/PRECIO: 1 artículo\(s\) más caros que en el pedido.*Pedir nota de crédito/);
+    expect(r.reclamo.neto).toBe(96000);
+    const informa = analizarFacturas([nota], [factura], {}, { 'F-GB-3': remito }, undefined, { precioInforma: true }).facturas[0];
+    expect(informa.reclamo.neto).toBe(0);
+    const igual = analizarFacturas([{ ...nota, lineas: [{ ...nota.lineas[0], precioLista: 150000 }] }], [factura], {}, { 'F-GB-3': remito }).facturas[0];
+    expect(facturadoMasCaro(igual)).toBe(0);
+  });
+
+  // gax eligió que la carga se destrabe «solo cuando llegue la nota de crédito».
+  it('la nota de crédito por la diferencia baja el precio, no devuelve pares, y destraba', () => {
+    const nc = { numero: '0023-00032999', fecha: '2026-12-18', aplicadaA: '0023-00099001', subtotal: 96000, iva: 20160, percepciones: 0, total: 116160,
+      renglones: [{ codigo: 'TB0AAAA1AAA', descripcion: 'DIF. PRECIO', precioUnitario: 5000, bonificacion: 20, cantidad: 24, total: 96000 }] };
+    const factura: Factura = { ...facturaGrupoBlancoDeFoto(FACTURA).factura, id: 'F-GB-3', notasCredito: [nc] };
+    const remito = remitoGrupoBlancoDeFoto(comp('remito', FACTURA.renglones)).remito;
+    const nota = { id: 'P', nombre: 'nota', fecha: '2026-11-20', lineas: [{ codigo: 'TB0AAAA1AAA', sku: 'TB0AAAA1AAA', talle: '', cantidad: 24, descripcion: '', unidadesPorUdm: 1, precioLista: 145000, descuento: 20 }] };
+    const r = analizarFacturas([nota], [factura], {}, { 'F-GB-3': remito }).facturas[0];
+    expect(facturadoMasCaro(r)).toBe(0);
+    expect(r.factura.renglones[0]).toMatchObject({ cantidad: 24, precioUnitario: 145000 });
+    expect(r.remito!.renglones.reduce((t, x) => t + x.cantidad, 0)).toBe(24);
+    expect(r.reclamo.neto).toBe(0);
+    expect(lineasNotaCredito(r.factura)[0]).toMatch(/diferencia de precio de TB0AAAA1AAA/);
   });
 });
 

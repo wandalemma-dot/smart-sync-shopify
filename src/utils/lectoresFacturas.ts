@@ -189,9 +189,10 @@ export function leerPedidoId(filas: unknown[][], id: string, nombre: string, fec
 // ---------------------------------------------------------------------------
 // GRUPO BLANCO (Timberland, 16-dic-2026): nota de pedido de temporada («Calzados VLP»).
 // Encabezado: CODIGO ART | DESCRIPCION | COLOR | PEDIDO (módulos) | PARES X MOD | TOTAL PARES | $MAYORISTA.
-// Cada modelo ocupa dos filas (producto …0010 y …0020); solo la primera trae el pedido. Un módulo de 12 pares
-// de hombre es la curva 39–45 de gax (1, 2, 2, 3, 2, 1, 1): se pide por talle. Lo demás (mujer, otros
-// módulos) queda sin talles y se compara el total del modelo. Precio = $MAYORISTA (lista, antes del 20%).
+// Cada modelo ocupa dos filas (producto …0010 y …0020); solo la primera trae el pedido. La nota pide MÓDULOS, no
+// talles: cada línea queda sin talle y se compara el total del modelo (16-dic-2026, gax: «me aparecen que estas no
+// están pedidas y sí están pedidas»; factura 0023-00067567: el remito traía otra curva que la de gax y el control
+// decía «llegaron talles que no se pidieron»). Precio = $MAYORISTA (lista, antes del 20%).
 // ---------------------------------------------------------------------------
 /** Curva de un módulo de 12 pares de hombre (talles AR), confirmada por gax: «siempre va a entrar así». */
 export const CURVA_HOMBRE_GB: { talle: string; cantidad: number }[] = [
@@ -212,7 +213,7 @@ export function leerPedidoGrupoBlanco(filas: unknown[][], id: string, nombre: st
   if (iEnc < 0) throw new Error(`${nombre}: no encontré «CODIGO ART» y «PEDIDO».`);
   const enc = filas[iEnc].map(sinAcento);
   const col = (re: RegExp) => enc.findIndex((x) => re.test(x));
-  const cCod = col(/^codigo art$/), cPed = col(/^pedido$/), cDesc = col(/^descripcion$/), cColor = col(/^color$/), cGen = col(/^genero$/);
+  const cCod = col(/^codigo art$/), cPed = col(/^pedido$/), cDesc = col(/^descripcion$/), cColor = col(/^color$/);
   const cMod = col(/^(pares x mod|unid x curva|unid x mod|pares x curva|pack x|unid x pack)$/);
   const cTot = col(/^total (pares|unidades)$/);
   const cPrecio = col(/^\$ ?mayorista$/);
@@ -232,21 +233,32 @@ export function leerPedidoGrupoBlanco(filas: unknown[][], id: string, nombre: st
     const precio = cPrecio >= 0 ? numero(f[cPrecio]) : NaN;
     if (!(precio > 0)) avisos.push(`Fila ${i + 1} (${codigo}): sin $MAYORISTA, no se puede controlar el precio.`);
     const desc = [cDesc >= 0 ? String(f[cDesc] ?? '').trim() : '', cColor >= 0 ? String(f[cColor] ?? '').trim() : ''].filter(Boolean).join(' · ');
-    const hombre = cGen < 0 || /^(men|hombre|man)$/i.test(String(f[cGen] ?? '').trim());
     const celda = refDe(hoja, i, cPed);
     const verde = !!hoja && [cCod, cPed, cTot].some((c) => c >= 0 && hoja.verdes.has(refDe(hoja, i, c)));
     const base = { codigo, descripcion: desc, unidadesPorUdm: 1, precioLista: precio > 0 ? precio : 0, descuento: BONIFICACION_GB, celda };
-    if (hombre && porMod === 12 && Number.isInteger(pedido)) {
-      for (const t of CURVA_HOMBRE_GB) {
-        const q = t.cantidad * pedido;
-        lineas.push({ ...base, sku: `${codigo}-${t.talle}`, talle: t.talle, cantidad: q, ...(verde ? { entregado: q, entregadoDesde: hoja!.fecha } : {}) });
-      }
-    } else {
-      lineas.push({ ...base, sku: codigo, talle: '', cantidad, ...(verde ? { entregado: cantidad, entregadoDesde: hoja!.fecha } : {}) });
-    }
+    lineas.push({ ...base, sku: codigo, talle: '', cantidad, ...(verde ? { entregado: cantidad, entregadoDesde: hoja!.fecha } : {}) });
   }
   if (!lineas.length) avisos.push(`${nombre}: no tiene cantidades pedidas.`);
   return { pedido: { id, nombre, fecha, lineas }, avisos, nroProveedor: '', fechaArchivo: '' };
+}
+
+/**
+ * Grupo Blanco: una nota guardada antes del 16-dic-2026 traía cada módulo de hombre repartido en la curva de gax.
+ * Se junta por código en una sola línea sin talle (suma lo pedido y lo pintado en verde), igual que lee ahora.
+ */
+export function notaSinTallesGB<T extends Pedido>(p: T): T {
+  if (!p.lineas.some((l) => l.talle)) return p;
+  const porCodigo = new Map<string, LineaPedido>();
+  for (const l of p.lineas) {
+    const ya = porCodigo.get(l.codigo);
+    if (!ya) { porCodigo.set(l.codigo, { ...l, sku: l.codigo, talle: '' }); continue; }
+    ya.cantidad += l.cantidad;
+    if (l.entregado != null) {
+      ya.entregado = (ya.entregado ?? 0) + l.entregado;
+      if (l.entregadoDesde && (!ya.entregadoDesde || l.entregadoDesde < ya.entregadoDesde)) ya.entregadoDesde = l.entregadoDesde;
+    }
+  }
+  return { ...p, lineas: [...porCodigo.values()] };
 }
 
 /** Elige el lector según los encabezados: Distrinando (SKU / Modelo color / Pedido), Grupo Blanco (CODIGO ART) o iD (Código + talles). */
