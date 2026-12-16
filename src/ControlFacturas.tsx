@@ -339,6 +339,8 @@ export default function ControlFacturas() {
     archivosEntrega.current.set(facturaId, [...quedan, ...files]);
     setRecordados((n) => n + 1);
   };
+  /** Grupo Blanco: entregas facturadas más caras que se cargan igual (16-dic-2026, gax). */
+  const [cargarIgual, setCargarIgual] = useState<Set<string>>(new Set());
   const baseCarga = useRef<{
     prov: Prov; r: ResultadoFactura; estado: EstadoCargaId; cargas: Record<string, CargaFamily>; modos: Map<string, ModoVenta>; cantidades: Map<string, Record<string, number>>;
     pedidos: Pedido[]; tablas: Map<string, string>; destinos: Map<string, Record<string, string>>;
@@ -945,11 +947,18 @@ export default function ControlFacturas() {
    * Grupo Blanco: facturó más caro que la nota (16-dic-2026, gax): la carga queda trabada hasta que llega la nota de
    * crédito por la diferencia (gax eligió «solo cuando llegue la nota de crédito»). Ya aplicada, la diferencia es cero.
    */
-  const trabaPrecio = (r: ResultadoFactura) => prov === 'grupoblanco' && facturadoMasCaro(r) > 0;
+  const masCaroGB = (r: ResultadoFactura) => (prov === 'grupoblanco' ? facturadoMasCaro(r) : 0);
+  /**
+   * 16-dic-2026 (gax: «me dicen que lo cargue… después vamos a hacer el reclamo y nos van a hacer la nota de crédito»):
+   * con «Cargar igual» se carga con el precio de la FACTURA (gax eligió eso) y el reclamo sigue pendiente. Si algo de la
+   * entrega ya está cargado, no se vuelve a trabar.
+   */
+  const trabaPrecio = (r: ResultadoFactura) => masCaroGB(r) > 0 && !cargarIgual.has(r.factura.id)
+    && !Object.keys(datos.cargas ?? {}).some((k) => k.startsWith(`${r.factura.id}|`));
 
-  async function armarCarga(r: ResultadoFactura) {
+  async function armarCarga(r: ResultadoFactura, igual = false) {
     if (!r.remito) { setAvisos(['Para cargar en Shopify primero subí o escribí el remito.']); return; }
-    if (trabaPrecio(r)) { setAvisos([`La factura ${r.factura.numero} está facturada más cara que la nota de pedido: reclamale al proveedor antes de cargar.`]); return; }
+    if (!igual && trabaPrecio(r)) { setAvisos([`La factura ${r.factura.numero} está facturada más cara que la nota de pedido: reclamale al proveedor antes de cargar.`]); return; }
     const p = prov;
     setPlanCarga(null); setAvisos([]); setError('');
     setOcupado('Busco los artículos en Shopify para armar la carga…');
@@ -1415,7 +1424,11 @@ export default function ControlFacturas() {
         cargas: datos.cargas ?? {}, noLlego: datos.noLlego ?? {}, plan: planCarga?.entregaId === r.factura.id ? planCarga : null,
         ...(prov === 'id' ? { ventas: ventasPasadasEntrega(r.factura.id, datos.cargas ?? {}, datos.yaSumado) } : {}),
         cerrada: esCerrada(r), cerrarIncompleta: prov === 'distrinando', onArchivar: (estado) => archivar(r, estado),
-        ...(trabaPrecio(r) ? { trabaPrecio: { neto: facturadoMasCaro(r) } } : {}),
+        ...(masCaroGB(r) > 0 ? { trabaPrecio: { neto: masCaroGB(r), trabada: trabaPrecio(r), onCargarIgual: () => {
+          if (!confirm(`¿Cargar igual la factura ${r.factura.numero}? Costo y precio de venta salen de lo facturado (más caro que la nota). El reclamo queda pendiente: cuando llegue la nota de crédito, el costo en Shopify se baja a mano.`)) return;
+          setCargarIgual((s) => new Set(s).add(r.factura.id));
+          armarCarga(r, true);
+        } } } : {}),
         onQuitar: (codigo, quitar) => quitarArticulo(r.factura.id, codigo, quitar),
         onArmar: () => armarCarga(r), onConfirmar: (e) => planCarga && confirmarCarga(r, planCarga, e),
         onCancelar: () => setPlanCarga(null), onLiberar: (codigo, c) => liberarCarga(r.factura.id, codigo, c), onCantidad: cantidadCarga,
@@ -1662,8 +1675,8 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
     onMailSolo?: () => void;
     /** Grupo Blanco: los talles ya vienen en talle argentino. */
     talleAr?: boolean;
-    /** Grupo Blanco: facturó más caro que la nota. Sin reclamo, la carga queda trabada (16-dic-2026, gax). */
-    trabaPrecio?: { neto: number };
+    /** Grupo Blanco: facturó más caro que la nota. Queda trabada hasta la nota de crédito o «Cargar igual» (16-dic-2026, gax). */
+    trabaPrecio?: { neto: number; trabada: boolean; onCargarIgual: () => void };
     /** Sacar un artículo que no llegó, o volver a agregarlo (queda guardado). */
     onQuitar: (codigo: string, quitar: boolean) => void;
   };
@@ -1677,7 +1690,7 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
   const aRevisar = carga ? Object.entries(carga.cargas).filter(([k, c]) => k.startsWith(`${f.id}|`) && c.estado !== 'cargada').map(([k, c]) => [k.slice(f.id.length + 1), c] as const) : [];
   const s = semaforoDe(r, naranja);
   const reclamo = reporteReclamo(r, nombrePedido);
-  const trabada = !!carga?.trabaPrecio;
+  const trabada = !!carga?.trabaPrecio?.trabada;
   const [editando, setEditando] = useState(false);
   const [texto, setTexto] = useState('');
   const [errores, setErrores] = useState<string[]>([]);
@@ -1757,13 +1770,20 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
         </div>
       )}
       {/* Grupo Blanco (16-dic-2026, gax): facturado más caro que la nota → reclamar al proveedor; la carga queda trabada. */}
-      {trabada && carga?.trabaPrecio && (
+      {carga?.trabaPrecio && (
         <div style={{ marginTop: 10, padding: '10px 14px', background: '#fbbf2426', color: '#fbbf24', border: '2px solid #fbbf24', borderRadius: 10 }}>
           <div style={{ fontSize: '1.05rem', fontWeight: 'bold' }}>⚠️ Reclamale al proveedor: facturó más caro que la nota de pedido</div>
           <div style={{ fontSize: '0.86rem', marginTop: 4 }}>
-            {fmt(carga.trabaPrecio.neto)} neto de más (más IVA y percepciones). Pedile la nota de crédito por la diferencia: la carga en Shopify queda trabada hasta subirla con «➕ Nota de crédito».
+            {fmt(carga.trabaPrecio.neto)} neto de más (más IVA y percepciones). Pedile la nota de crédito por la diferencia y subila con «➕ Nota de crédito».
+            {trabada
+              ? ' Mientras tanto la carga en Shopify queda trabada. Si te dicen que cargues igual, tocá «Cargar igual»: se carga con el precio de la factura.'
+              : ' Se carga con el precio de la factura. Cuando llegue la nota de crédito, bajá el costo en Shopify a mano.'}
           </div>
-          {reclamo && <div style={{ marginTop: 8 }}><Copiar etiqueta="📋 Copiar texto de reclamo" texto={reclamo} /></div>}
+          <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {reclamo && <Copiar etiqueta="📋 Copiar texto de reclamo" texto={reclamo} />}
+            {trabada && !carga.plan && <button style={botonChico} disabled={ocupado || !r.remito} onClick={carga.trabaPrecio.onCargarIgual}
+              title="Carga con el precio de la factura. El reclamo y la nota de crédito siguen pendientes.">⬆️ Cargar igual (reclamo pendiente)</button>}
+          </div>
         </div>)}
       {/* Carga sin terminar (21-nov-2026, gax: «que aparezca grande un botón que diga hay pendiente un producto por cargar»). */}
       {carga && enShopify && !carga.plan && !trabada && !enShopify.completa && (enShopify.cargados > 0 || enShopify.noLlego.length > 0) && enShopify.pendientes.length > 0 && (
