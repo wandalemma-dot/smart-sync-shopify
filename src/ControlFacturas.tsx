@@ -17,7 +17,7 @@ import {
   analizarFacturas, claveCodigo, conNoLlego, sinColorNumero, notaDisponible, claveRecepcion, huellaPedido, compararRecepcion, fmt, mailPagos, mensajePagos, reporteReclamo, resumenPedidos,
   type ControlRenglon, type CopiaPlanilla, type Factura, type Pedido, type Recepcion, type Remito, type ResultadoFactura, type ResultadoGeneral,
 } from './utils/controlFacturas';
-import { filasPdf, leerFacturaDistrinando, leerFacturaId, leerPedidoAuto, leerTextoRemito, textoRemito, type HojaMarcada, type ItemPdf } from './utils/lectoresFacturas';
+import { filasPdf, leerFacturaDistrinando, leerFacturaId, leerPedidoAuto, notaSinTallesGB, leerTextoRemito, textoRemito, type HojaMarcada, type ItemPdf } from './utils/lectoresFacturas';
 import { esPedidoTarget, facturaTargetDeFoto, leerPedidoTarget, type FacturaFoto } from './utils/target';
 import { planCargaTarget, type ColorTarget } from './utils/cargaTarget';
 import { numeroGrupoBlanco, facturaGrupoBlancoDeFoto, notaCreditoGrupoBlancoDeFoto, remitoGrupoBlancoDeFoto, type ComprobanteGB } from './utils/grupoBlancoPapel';
@@ -248,7 +248,7 @@ const hoyAr = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 1
 function noEntroDeEntrega(facturaId: string, d: Datos, p: Prov): (NoEntro & { nota: string })[] {
   try {
     const datos = { ...VACIO, ...d } as Datos;
-    const ctrl = conEstadoTrello(datos.pedidos, datos.tarjetasTrello, hoyAr());
+    const ctrl = notasControl(datos, p);
     const res = analizarControl(ctrl, datos, p);
     const rf = res.facturas.find((x) => x.factura.id === facturaId);
     if (!rf) return [];
@@ -259,6 +259,11 @@ function noEntroDeEntrega(facturaId: string, d: Datos, p: Prov): (NoEntro & { no
       return (c.noEntro ?? []).map((x) => ({ ...x, nota: nombre }));
     });
   } catch { return []; }
+}
+
+/** Las notas para el control, con su estado en Trello. Grupo Blanco: sin talles (la nota pide módulos, 16-dic-2026). */
+function notasControl(d: Datos, p: Prov) {
+  return conEstadoTrello(p === 'grupoblanco' ? d.pedidos.map(notaSinTallesGB) : d.pedidos, d.tarjetasTrello, hoyAr());
 }
 
 // 14-dic-2026 (gax, Distrinando 0039-00283913: «facturaron y remitieron y no llegó»; ese día, para todos: «que no se
@@ -417,7 +422,7 @@ export default function ControlFacturas() {
   }
 
   // Las notas cuya tarjeta de Trello salió de las listas de pedidos pendientes no se eligen solas.
-  const pedidosControl = useMemo(() => conEstadoTrello(datos.pedidos, datos.tarjetasTrello, hoyAr()), [datos.pedidos, datos.tarjetasTrello]);
+  const pedidosControl = useMemo(() => notasControl(datos, prov), [datos.pedidos, datos.tarjetasTrello, prov]);
   const res = useMemo(() => analizarControl(pedidosControl, datos, prov), [pedidosControl, datos, prov]);
   const resumen = useMemo(() => resumenPedidos(pedidosControl, res), [pedidosControl, res]);
   // Qué hacer con la tarjeta de cada nota hoy: finalizar, pasar a la lista de parciales o nada (la app no la mueve).
@@ -450,7 +455,7 @@ export default function ControlFacturas() {
       const tarjetas = (d.tarjetas || []) as TarjetaTrello[];
       if (sigue(p)) setListasTablero(listas);
       const frescos = { ...VACIO, ...(await api(undefined, p)) } as Datos;
-      const ctrl = conEstadoTrello(frescos.pedidos, frescos.tarjetasTrello, hoyAr());
+      const ctrl = notasControl(frescos, p);
       const resF = analizarControl(ctrl, frescos, p);
       const rf = resF.facturas.find((x) => x.factura.id === facturaId);
       if (!rf) return [];
