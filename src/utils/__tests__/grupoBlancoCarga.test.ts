@@ -60,6 +60,12 @@ describe('papeles de Grupo Blanco', () => {
     expect(remito.renglones[0].talles).toEqual([
       { talle: '39', cantidad: 1 }, { talle: '40', cantidad: 2 }, { talle: '41', cantidad: 2 }, { talle: '42', cantidad: 3 },
       { talle: '43', cantidad: 2 }, { talle: '44', cantidad: 1 }, { talle: '45', cantidad: 1 }]);
+    // Rango de la fila leído distinto («42/45-3 2 1», «39/42-1 2 2 1»): igual la curva de hombre.
+    const otroRango = remitoGrupoBlancoDeFoto(comp('remito', [
+      ren('100000000010', 'TB0A2JVE754', 1, 150000, 'Timberland / CUERO / WHEAT NUBUCK / 39/42-1 2 2 1'),
+      ren('100000000020', 'TB0A2JVE754', 1, 150000, 'Timberland / CUERO / WHEAT NUBUCK / 42/45-3 2 1'),
+    ])).remito;
+    expect(otroRango.renglones[0].talles).toEqual(remito.renglones[0].talles);
     // Otro rango (mujer) sigue saliendo del detalle.
     expect(curvaRenglon({ ...FACTURA.renglones[1], detalle: 'Timberland / X / 35/40-3 2 1' })!.talles.map((t) => t.talle)).toEqual(['38', '39', '40']);
   });
