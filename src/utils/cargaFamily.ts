@@ -421,7 +421,7 @@ export interface AltaFamily {
   variantes: { talle: string; sku: string; cantidad: number; barcode?: string }[];
   /** Distrinando: vendor del producto (Family por defecto). */
   vendor?: string;
-  /** Distrinando: tabla de talle elegida, se guarda en custom.size_conversion. */
+  /** Distrinando: tabla de talle elegida, se guarda en custom.size_conversion. Un texto (Grupo Blanco) va tal cual. */
   tabla?: { nombre: string; json: unknown };
   /** Target: nombre de la opción ('Title' = producto sin talles, variante «Default Title»). Por defecto 'Talle'. */
   opcion?: string;
@@ -1092,7 +1092,7 @@ async function crearAlta(codigo: string, a: AltaFamily, plan: PlanCarga, deps: D
   let tabla = '';
   if (a.tabla) {
     try {
-      const m = (await deps.gql(TABLA_JSON, { metafields: [{ ownerId: pid, namespace: 'custom', key: 'size_conversion', type: 'json', value: JSON.stringify(a.tabla.json) }] })) as
+      const m = (await deps.gql(TABLA_JSON, { metafields: [{ ownerId: pid, namespace: 'custom', key: 'size_conversion', type: 'json', value: typeof a.tabla.json === 'string' ? a.tabla.json : JSON.stringify(a.tabla.json) }] })) as
         { metafieldsSet?: { userErrors?: { message?: string }[] } } | null;
       const me = m?.metafieldsSet?.userErrors;
       if (!Array.isArray(me) || me.length) tabla = ` No pude guardar la tabla ${a.tabla.nombre} en «Size Conversion»: completala a mano (no lo vuelvas a crear).`;

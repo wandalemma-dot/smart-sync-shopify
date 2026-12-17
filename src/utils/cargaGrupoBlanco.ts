@@ -12,6 +12,10 @@
 //     salvo que se escanee otro.
 //   · Productos que no están: se crean (vendor Timberland, Zapatillas o Botas, etiquetas código + Calzado,
 //     1,5 kg), con foto obligatoria como toda alta.
+//   · Tabla de talle (17-dic-2026, gax): las altas de hombre guardan en «Size Conversion» (custom.size_conversion)
+//     la tabla que pasó gax (TABLA_TIMBERLAND_HOMBRE, 39 a 46 con US, EU y cm), como TEXTO en ese orden: un objeto de
+//     JavaScript pondría el 40.5 y el 42.5 después del 46. Solo si TODOS los talles que se crean
+//     están en esa tabla; si no (mujer, otro talle), no se guarda nada y se avisa. Los productos que ya existen no se tocan.
 // Ejecución, marca «una sola vez» y vista previa: las de iD/Family (cargaFamily.ts).
 // ============================================================================
 import { claveCodigo, type ResultadoFactura } from './controlFacturas';
@@ -26,6 +30,15 @@ export const VENDOR_GB = 'Timberland';
 const GRAMOS_GB = 1500;
 export const REGLA_GB = 'lista × 1,90';
 const norm = (s: unknown) => String(s ?? '').trim().toUpperCase();
+/** Tabla de talle de Timberland hombre (gax, 17-dic-2026): [AR, US, EU, cm], en el orden en que se muestra. */
+const FILAS_TIMBERLAND_HOMBRE: readonly (readonly [string, string, string, string])[] = [
+  ['39', '7', '40', '25'], ['40', '7.5', '41', '25.5'], ['40.5', '8', '41.5', '26'], ['41', '8.5', '42', '26.5'],
+  ['42', '9', '43', '27'], ['42.5', '9.5', '43.5', '27.5'], ['43', '10', '44', '28'], ['44', '11', '45', '29'],
+  ['45', '12', '46', '30'], ['46', '13', '47.5', '31'],
+];
+/** El JSON tal como lo pasó gax, para «Size Conversion» (custom.size_conversion). */
+export const TABLA_TIMBERLAND_HOMBRE = `{${FILAS_TIMBERLAND_HOMBRE.map(([arg, us, eu, cm]) => `"${arg}":${JSON.stringify({ arg, us, eu, cm })}`).join(',')}}`;
+const enTablaHombre = (talle: string) => FILAS_TIMBERLAND_HOMBRE.some(([k]) => mismoTalle(k, talle));
 
 /** Cantidades, talles de Shopify y SKU escritos a mano: código → talle AR que llegó → valor. */
 export type PorTalleGB<T> = ReadonlyMap<string, Readonly<Record<string, T>>>;
@@ -129,10 +142,14 @@ function opcionAlta(codigo: string, llegan: Llega[], lista: number, bonif: numbe
   const sinSku = variantes.filter((v) => !v.sku);
   if (sinSku.length) avisos.push(`Talle ${sinSku.map((v) => v.talle).join(', ')} sin SKU: escaneá el código de la caja en la columna SKU, o completalo después en Shopify.`);
   const precio = precioGrupoBlanco(lista);
+  const fuera = variantes.filter((v) => !enTablaHombre(v.talle)).map((v) => v.talle);
+  if (fuera.length) avisos.push(`Talle ${fuera.join(', ')} no está en la tabla de talle de Timberland hombre: no se guarda «Size Conversion». Completala a mano en Shopify.`);
+  else avisos.push('Se guarda la tabla de talle de Timberland hombre en «Size Conversion».');
   return {
     ...base, accion: {
       tipo: 'alta', titulo: tituloGrupoBlanco(descripcion), productType: tipoGrupoBlanco(descripcion), etiquetas: [codigo, 'Calzado'], gramos: GRAMOS_GB,
       precio, costo: costoGrupoBlanco(lista, bonif), variantes, vendor: VENDOR_GB,
+      ...(fuera.length ? {} : { tabla: { nombre: 'TIMBERLAND HOMBRE', json: TABLA_TIMBERLAND_HOMBRE } }),
       precioEditable: true, origenPrecio: `lista ${Math.round(lista).toLocaleString('es-AR')} × 1,90`,
     },
   };
