@@ -437,5 +437,6 @@ export function marketplaceReef(lista: ListaReef | null): Marketplace {
     esDelCodigo: (sku, etiquetas, codigo) => skuEsDeReef(sku, codigo) || etiquetaEsDeReef(etiquetas, codigo),
     alta: (r) => altaReef(r, lista),
     costoEsperado: (r) => (r.precioMayor > 0 ? costoReef(r.precioMayor) : null),
+    precioEsperado: (r) => (r.precioPublico > 0 ? Math.round(r.precioPublico) : null),
   };
 }

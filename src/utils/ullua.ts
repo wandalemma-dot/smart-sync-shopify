@@ -556,5 +556,6 @@ export const ULLUA: Marketplace = {
   esDelCodigo: (sku, etiquetas, codigo) => skuEsDeUllua(sku, codigo) || etiquetaEsDeUllua(etiquetas, codigo),
   alta: altaUllua,
   costoEsperado: (r) => (r.precioMayor > 0 ? costoUllua(r.precioMayor) : null),
+  precioEsperado: (r) => (r.precioMayor > 0 ? precioUllua(r.precioMayor) : null),
   talleDelSku: true,
 };

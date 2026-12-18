@@ -6,6 +6,7 @@ import { avisoLiberar, restarYaSumado, bloquearYaSumado, faltaDeItem,
 } from '../cargaFamily';
 import { accionesElegidas, ejecutarCargaFamily, resumenCarga } from './fotosPrueba';
 import { controlarEntregaFamily, leerEntregaFamily, type EntregaFamily } from '../controlFamily';
+import { precioYCostoAntes } from '../cargaId';
 import type { Remito } from '../controlFacturas';
 
 // La planilla real del 30-oct-2026 (la misma de controlFamily.test.ts).
@@ -96,7 +97,8 @@ describe('Family: vista previa de la carga', () => {
     expect(a.tipo).toBe('reposicion');
     expect(a.tipo === 'reposicion' && a.lineas.map((l) => [l.talle, l.actual, l.suma])).toEqual([['S', 1, 2], ['M', 0, 4], ['L', 3, 4], ['XL', null, 6], ['XXL', 2, 4]]);
     expect(it.opciones[0].avisos.join(' ')).toMatch(/Talle XL: no está dado de alta en FAMILYARG; se da de alta con 6/);
-    expect(it.opciones[0].avisos.join(' ')).toMatch(/precio de Shopify NO se cambia/);
+    // Sin precio ni costo leídos (producto de prueba) no se cambia nada.
+    expect(a.tipo === 'reposicion' && a.ajuste).toBeFalsy();
   });
 
   it('cantidades escritas a mano (14-dic-2026, gax: «para todos»): se carga lo escrito y lo de menos queda para el mail', () => {
@@ -540,5 +542,67 @@ describe('Family Black Friday: PRECIO C/DESC (27-nov-2026, gax)', () => {
   });
   it('sin PRECIO C/DESC sigue igual: costo del PRECIOXMAYOR', () => {
     expect(leerEntregaFamily(PLANILLA, 'Planilla', '2026-01-01').entrega.renglones[0].precioMayor).toBe(34500);
+  });
+});
+
+describe('marketplaces: la carga actualiza precio y costo (18-dic-2026, gax)', () => {
+  // SHBSPEC: por mayor 34.500 → costo 29.325; público 69.000.
+  const datos: Record<string, [number, number | null, number | null]> = {
+    // talle: [precio, costo, stock en Martínez]
+    S: [65000, 25000, 0], M: [65000, 25000, null], L: [72000, 29325, 0], XL: [65000, 25000, 2], XXL: [65000, null, 0],
+  };
+  const p: ProductoCarga = {
+    id: 'gid://shopify/Product/1', titulo: 'Bermuda Short Familyarg Spectrum Negro', estado: 'ACTIVE', etiquetas: [],
+    variantes: Object.entries(datos).map(([talle, [precio, costo, martinez]], i) => ({
+      id: `v${i}`, talle, sku: '', inventoryItemId: `inv/${talle}`, seguimiento: true, disponible: 1, precio, costo, martinez,
+    })),
+  };
+  const estado = estadoVacio({ porCodigo: { SHBSPEC: [p.id], GSKPT23: [] }, productos: { [p.id]: p } });
+
+  it('sube los talles más baratos al precio del papel, nunca baja, y pone el costo nuevo entero (menos el protegido por Martínez)', () => {
+    const op = planSolo('SHBSPEC', estado).items[0].opciones[0];
+    expect(op.cambios).toEqual([
+      'Precio: Family da $ 69.000,00 y en Shopify está a $ 65.000,00: se sube a $ 69.000,00 en S, M, XL, XXL.',
+      'Costo: $ 25.000,00 / sin costo → $ 29.325,00 en S, M, XXL.',
+    ]);
+    expect(op.avisos.join(' ')).toMatch(/Shopify está a \$ 72\.000,00 \(L\): no se baja/);
+    expect(op.avisos.join(' ')).toMatch(/Talle XL: tiene stock en Martínez/);
+    expect(op.avisos.join(' ')).not.toMatch(/a mano\)/);
+    expect(op.accion).toMatchObject({ ajuste: { regla: 'auto', precio: 69000, costoNuevo: 29325 } });
+  });
+
+  it('escribe precio y costo ANTES de sumar el stock; si Shopify no los acepta, no suma', async () => {
+    const plan = planSolo('SHBSPEC', estado);
+    const orden: string[] = [];
+    const ok = vi.fn(async () => { orden.push('precios'); return { productVariantsBulkUpdate: { userErrors: [] } }; });
+    const gql = shopify({
+      inventorySetQuantities: () => { orden.push('stock'); return { inventorySetQuantities: { inventoryAdjustmentGroup: { createdAt: 'x' }, userErrors: [] } }; },
+    });
+    const [res] = await ejecutarCargaFamily(plan, {}, { ...deps(gql), antes: precioYCostoAntes(ok) });
+    expect(res.estado).toBe('cargada');
+    expect(orden).toEqual(['precios', 'stock']);
+    expect((ok.mock.calls[0] as unknown[])[0]).toEqual({
+      productId: p.id,
+      variants: [
+        { id: 'v0', price: '69000', inventoryItem: { cost: '29325.00' } },
+        { id: 'v1', price: '69000', inventoryItem: { cost: '29325.00' } },
+        { id: 'v3', price: '69000' },
+        { id: 'v4', price: '69000', inventoryItem: { cost: '29325.00' } },
+      ],
+    });
+    expect(res.detalle?.precio).toEqual({ antes: null, nuevo: 69000 });
+
+    const mal = vi.fn(async () => ({ productVariantsBulkUpdate: { userErrors: [{ message: 'no' }] } }));
+    const gql2 = shopify({});
+    const [res2] = await ejecutarCargaFamily(plan, {}, { ...deps(gql2), antes: precioYCostoAntes(mal) });
+    expect(res2.estado).toBe('error');
+    expect(gql2).not.toHaveBeenCalled();
+  });
+
+  it('si ya está todo al día no hay nada para cambiar', () => {
+    const igual: ProductoCarga = { ...p, variantes: p.variantes.map((v) => ({ ...v, precio: 69000, costo: 29325, martinez: 0 })) };
+    const op = planSolo('SHBSPEC', estadoVacio({ porCodigo: { SHBSPEC: [p.id], GSKPT23: [] }, productos: { [p.id]: igual } })).items[0].opciones[0];
+    expect(op.cambios).toBeUndefined();
+    expect(op.accion).not.toHaveProperty('ajuste');
   });
 });

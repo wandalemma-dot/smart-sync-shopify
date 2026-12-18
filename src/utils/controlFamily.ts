@@ -351,8 +351,10 @@ export interface OpcionesControl {
   mayor?: string;
   /** Ullua: el papel de la entrega ya es el remito (o la factura): no se espera otro. */
   sinRemito?: boolean;
-  /** Ullua: el costo que tiene que tener en Shopify (se avisa si es otro). */
+  /** El costo que tiene que tener en Shopify (se avisa si es otro; la carga lo actualiza). */
   costoEsperado?: (r: RenglonFamily) => number | null;
+  /** El precio de venta que da el papel (Family: el público). La carga sube los más baratos; nunca baja. */
+  precioEsperado?: (r: RenglonFamily) => number | null;
 }
 
 export function controlarEntregaFamily(e: EntregaFamily, remito: Remito | null | undefined, todas: EntregaFamily[], o: OpcionesControl = {}): ResultadoFamily {
@@ -369,17 +371,20 @@ export function controlarEntregaFamily(e: EntregaFamily, remito: Remito | null |
     const productos = consulta && !consulta.error ? consulta.codigos[r.codigo] : undefined;
     const tipo: FilaFamily['tipo'] = productos === undefined ? 'sin-consultar' : productos.length ? 'reposicion' : 'nuevo';
     const cambiosPrecio: string[] = [];
-    if (tipo === 'reposicion' && r.precioPublico > 0) {
+    const precioPapel = o.precioEsperado ? o.precioEsperado(r) : r.precioPublico > 0 ? r.precioPublico : null;
+    if (tipo === 'reposicion' && precioPapel !== null && precioPapel > 0) {
       const precios = productos!.flatMap((p) => p.precios);
-      if (precios.some((p) => centavos(p) !== centavos(r.precioPublico))) {
-        cambiosPrecio.push(`Precio público: ${nombre} dice ${fmt(r.precioPublico)} y en Shopify está a ${[...new Set(precios.map(fmt))].join(' / ')}.`);
+      if (precios.some((p) => centavos(p) !== centavos(precioPapel))) {
+        // 18-dic-2026 (gax): la carga sube los más baratos; uno más caro no se baja.
+        const baja = precios.every((p) => centavos(p) >= centavos(precioPapel));
+        cambiosPrecio.push(`Precio: ${nombre} da ${fmt(precioPapel)} y en Shopify está a ${[...new Set(precios.map(fmt))].join(' / ')}${baja ? ' (la carga no lo baja)' : ' (la carga lo sube)'}.`);
       }
     }
     const esperado = tipo === 'reposicion' && o.costoEsperado ? o.costoEsperado(r) : null;
     if (esperado !== null && esperado > 0) {
       const costos = productos!.flatMap((p) => p.costos);
       if (costos.some((c) => centavos(c) !== centavos(esperado))) {
-        cambiosPrecio.push(`Costo: con este precio da ${fmt(esperado)} y en Shopify está a ${[...new Set(costos.map(fmt))].join(' / ')} (la carga no lo cambia).`);
+        cambiosPrecio.push(`Costo: con este precio da ${fmt(esperado)} y en Shopify está a ${[...new Set(costos.map(fmt))].join(' / ')} (la carga lo actualiza).`);
       }
     }
     const prev = previas.find((x) => x.renglones.some((y) => y.codigo === r.codigo));
