@@ -192,6 +192,32 @@ const ESQUEMA_ULLUA = {
           cantidad: { type: 'number', description: 'Cantidad del renglón (curvas o unidades), tal como figura.' },
           precio: { type: 'number', description: 'Precio unitario del renglón, sin $ ni separadores de miles.' },
           total: { type: 'number', description: 'Importe total del renglón.' },
+          grupos: {
+            type: 'array',
+            description: 'Notas a mano que reparten ESTE renglón por colores (unidas a él con una llave o flecha). Vacío si no hay.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['grupo', 'curva', 'total', 'colores'],
+              properties: {
+                grupo: { type: 'string', enum: ['mujer', 'hombre', ''], description: 'mujer si dice DAMA o MUJER; hombre si dice HOMBRE; vacío si no dice.' },
+                curva: { type: 'string', description: 'La curva escrita a mano como talle y cantidad: «1 2 2 1» sobre «S M L XL» → «S1 M2 L2 XL1». Vacío si no está.' },
+                total: { type: 'number', description: 'El total escrito para el grupo («DAMA 60» → 60), o 0.' },
+                colores: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['color', 'curvas'],
+                    properties: {
+                      color: { type: 'string', description: 'El color tal cual, en castellano («Verde militar», «Rosa fucsia»).' },
+                      curvas: { type: 'number', description: 'El número escrito al lado del color («Negro 3», «Blanco (2)»), o 0 si no tiene número.' },
+                    },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -210,7 +236,12 @@ Columnas de los renglones: código | descripción | cantidad | precio unitario |
 Reglas:
 - No corrijas, no completes y no adivines. Si algo no se lee con seguridad, transcribí lo más probable y explicalo en «dudas» (código y qué no se lee).
 - No hagas cuentas para completar lo que no se lee: la app las controla.
-- Ignorá firmas y sellos; las marcas a mano anotalas en «dudas».`;
+- Ignorá firmas y sellos; las demás marcas a mano anotalas en «dudas».
+Colores escritos a mano (18-dic-2026): a veces debajo de la tabla escriben a mano cómo viene un renglón por colores, unido al renglón con una llave o flecha. Transcribilo en «grupos» de ESE renglón (si no está unido a ninguno y hay un solo renglón de ropa, ponelo en ese):
+- Un grupo por bloque: DAMA o MUJER → «mujer»; HOMBRE → «hombre»; sin título → vacío. Si una línea separa los bloques, son dos grupos.
+- La curva del bloque está escrita como números arriba de los talles («1 2 2 1» sobre «S M L XL»): va como «S1 M2 L2 XL1». El número al lado del título («DAMA 60») es el total del grupo.
+- Cada color con su número de curvas: «Blanco (2)» → 2, «Negro 3» → 3, «Amarillo 1» → 1. Si un color no tiene número, curvas 0 (no lo inventes).
+- El color tal cual, sin el guion del principio («-Verde militar 1» → «Verde militar»). Si algo no se lee, explicalo en «dudas».`;
 
 // Reef (26-nov-2026, gax): remito de NEW ARRECIFE. Código | Descripción | Cantidad | Talles, SIN precios. El precio
 // y la curva salen de la lista de precios de Reef que se guarda en la app (reef.ts).
@@ -378,6 +409,27 @@ export function normalizarFactura(crudo) {
   };
 }
 
+/** Los colores escritos a mano de un renglón de Ullua (solo si hay). */
+function gruposUllua(crudos) {
+  const grupos = [];
+  for (const g of (Array.isArray(crudos) ? crudos : []).slice(0, 6)) {
+    const colores = [];
+    for (const c of (Array.isArray(g?.colores) ? g.colores : []).slice(0, 40)) {
+      const color = txt(c?.color, 40).replace(/^[\s\-–_.]+/, '');
+      if (!color) continue;
+      const n = Number(c?.curvas);
+      colores.push({ color, curvas: Number.isInteger(n) && n > 0 && n <= 500 ? n : 0 });
+    }
+    if (!colores.length) continue;
+    const total = Number(g?.total);
+    grupos.push({
+      grupo: g?.grupo === 'mujer' || g?.grupo === 'hombre' ? g.grupo : '',
+      curva: txt(g?.curva, 60), total: Number.isFinite(total) && total > 0 && total <= 100000 ? Math.round(total) : 0, colores,
+    });
+  }
+  return grupos.length ? { grupos } : {};
+}
+
 /** Normaliza el remito o la factura de Ullua. Las curvas, el IVA y las cuentas se resuelven en la app (ullua.ts). */
 export function normalizarUllua(crudo) {
   const dudas = (Array.isArray(crudo?.dudas) ? crudo.dudas : []).slice(0, 50).map((d) => txt(d, 300)).filter(Boolean);
@@ -390,6 +442,7 @@ export function normalizarUllua(crudo) {
       codigo, descripcion: txt(r?.descripcion, 200),
       cantidad: Number.isFinite(n) && n >= 0 && n <= 100000 ? Math.round(n * 100) / 100 : 0,
       precio: importe(r?.precio), total: importe(r?.total),
+      ...gruposUllua(r?.grupos),
     });
   }
   return {

@@ -7,7 +7,7 @@ import {
 } from '../ullua';
 import { planCargaFamily, type EstadoCarga, type ProductoCarga } from '../cargaFamily';
 import { accionesElegidas } from './fotosPrueba';
-import { agruparShopify, controlarEntregaFamily, type EntregaFamily } from '../controlFamily';
+import { agruparShopify, controlarEntregaFamily, type EntregaFamily, type RenglonFamily } from '../controlFamily';
 import { filaPlanillaFamily } from '../avisoAdmin';
 import { nombreTarjetaFamily } from '../trelloFamily';
 
@@ -180,5 +180,88 @@ describe('Ullua: planilla de ingreso y Trello', () => {
     const e: EntregaFamily = { ...entrega, id: 'U3' };
     const r = controlarEntregaFamily(e, null, [e], { sinRemito: true });
     expect(nombreTarjetaFamily(r, 'Ullua')).toBe('Ullua - Factura 0002-00001234 - 18/11/26');
+  });
+});
+
+describe('Ullua: colores escritos a mano (18-dic-2026)', () => {
+  // Como el remito de gax: un renglón con todos los colores y el mismo código; a mano, DAMA y HOMBRE.
+  const musculosa = (grupos: NonNullable<DocumentoUllua['renglones'][number]['grupos']>, cantidad = 140) => doc({
+    renglones: [
+      { codigo: '7654', descripcion: 'DTS MUSCULOSA LISA', cantidad, precio: 12100, total: 12100 * cantidad, grupos },
+      { codigo: '200230', descripcion: 'DTS MEDIAS CHALAS ROSA', cantidad: 2, precio: 6050, total: 12100 },
+    ],
+  });
+  const dama = { grupo: 'mujer' as const, curva: 'S1 M2 L2 XL1', total: 60, colores: [
+    { color: 'Blanco', curvas: 2 }, { color: 'Amarillo', curvas: 1 }, { color: 'Verde militar', curvas: 1 }, { color: 'Negro', curvas: 3 },
+    { color: 'Bordo', curvas: 1 }, { color: 'Azul celeste', curvas: 1 }, { color: 'Rosa fucsia', curvas: 1 }] };
+  const hombre = { grupo: 'hombre' as const, curva: 'S1 M2 L3 XL2', total: 80, colores: [
+    { color: 'Negro', curvas: 3 }, { color: 'Blanco', curvas: 3 }, { color: 'Rojo', curvas: 1 },
+    { color: 'Azul celeste', curvas: 0 }, { color: 'Verde', curvas: 0 }, { color: 'Amarillo', curvas: 0 }] };
+
+  it('reparte el renglón en un producto por color y por mujer/hombre, con su curva', () => {
+    const { entrega } = entregaDeDocumentoUllua(musculosa([dama, hombre]), '2026-12-18');
+    const cod = entrega.renglones.map((r) => r.codigo);
+    expect(cod).toContain('7654-NEGRO-MUJER');
+    expect(cod).toContain('7654-NEGRO');
+    expect(cod).toContain('7654-VERDE-MILITAR-MUJER');
+    expect(cod).toContain('200230');
+    expect(cod).not.toContain('7654');
+    expect(entrega.renglones.filter((r) => r.codigo.startsWith('7654-')).length).toBe(13);
+    expect(entrega.renglones.filter((r) => r.codigo.startsWith('7654-')).reduce((s, r) => s + r.cantidad, 0)).toBe(140);
+    const negroM = entrega.renglones.find((r) => r.codigo === '7654-NEGRO-MUJER')!;
+    expect(negroM.talles).toEqual([{ talle: 'S', cantidad: 3 }, { talle: 'M', cantidad: 6 }, { talle: 'L', cantidad: 6 }, { talle: 'XL', cantidad: 3 }]);
+    expect(negroM.precioMayor).toBe(10000); // 12.100 con IVA, por unidad (el código no es de curva)
+    const verde = entrega.renglones.find((r) => r.codigo === '7654-VERDE')!;
+    expect(verde.talles.map((t) => t.cantidad)).toEqual([1, 2, 3, 2]);
+    expect(entrega.dudas!.join(' ')).toMatch(/Azul celeste, Verde, Amarillo no tiene\(n\) número: puse 1 curva/);
+    expect(entrega.dudas!.join(' ')).toMatch(/Revisalo antes de cargar/);
+  });
+
+  it('título, SKU y etiquetas de cada color', () => {
+    const { entrega } = entregaDeDocumentoUllua(musculosa([dama, hombre]), '2026-12-18');
+    const alta = (c: string) => altaUllua(entrega.renglones.find((r) => r.codigo === c)!).accion as Extract<NonNullable<ReturnType<typeof altaUllua>['accion']>, { tipo: 'alta' }>;
+    const m = alta('7654-VERDE-MILITAR-MUJER');
+    expect(m.titulo).toBe('Musculosa DTS Lisa Mujer Verde Militar');
+    expect(m.variantes.map((v) => v.sku)).toEqual(['7654-VERDE-MILITAR-MUJER-S', '7654-VERDE-MILITAR-MUJER-M', '7654-VERDE-MILITAR-MUJER-L', '7654-VERDE-MILITAR-MUJER-XL']);
+    expect(m.etiquetas).toEqual(expect.arrayContaining(['7654-VERDE-MILITAR-MUJER', '7654', 'dts']));
+    expect(m.costo).toBe(8500);
+    const h = alta('7654-NEGRO');
+    expect(h.titulo).toBe('Musculosa DTS Lisa Negro');
+    expect(h.variantes.map((v) => v.sku)).toEqual(['7654-NEGRO-S', '7654-NEGRO-M', '7654-NEGRO-L', '7654-NEGRO-XL']);
+  });
+
+  it('en Shopify, cada color reconoce solo sus SKU (el negro de hombre no toma el de mujer)', () => {
+    expect(skuEsDeUllua('7654-NEGRO-S', '7654-NEGRO')).toBe(true);
+    expect(skuEsDeUllua('7654-NEGRO-MUJER-S', '7654-NEGRO')).toBe(false);
+    expect(skuEsDeUllua('7654-NEGRO-MUJER-XL', '7654-NEGRO-MUJER')).toBe(true);
+    expect(skuEsDeUllua('7654-ROSA-FUCSIA-MUJER-S', '7654-ROSA-MUJER')).toBe(false);
+    expect(skuEsDeUllua('7654-NEGRO-S', '7654')).toBe(false);
+    expect(busquedaUllua(['7654-NEGRO-MUJER'])).toBe('sku:7654-NEGRO-MUJER* OR tag:"7654-NEGRO-MUJER"');
+    // Los códigos de siempre no cambian.
+    expect(skuUllua('580580C', 'M')).toBe('580580M');
+    expect(skuUllua('5101-A80C', 'XL')).toBe('5101A80XL');
+  });
+
+  it('si los colores no suman lo del papel, no reparte: queda el renglón y la ropa sin talles no se carga', () => {
+    const corto = { ...hombre, total: 0, colores: hombre.colores.slice(0, 3) }; // 7 curvas × 8 = 56 + 60 ≠ 140
+    const { entrega } = entregaDeDocumentoUllua(musculosa([dama, corto]), '2026-12-18');
+    const r = entrega.renglones.find((x) => x.codigo === '7654')!;
+    expect(r.talles).toEqual([]);
+    expect(entrega.dudas!.join(' ')).toMatch(/no pude repartir.*suman 116 u\. y el papel dice 140/);
+    expect(altaUllua(r).bloqueo).toMatch(/musculosa y no tiene talles/);
+  });
+
+  it('un color sin número que no cierra con el total escrito no se adivina', () => {
+    const malo = { ...hombre, total: 88 };
+    const { entrega } = entregaDeDocumentoUllua(musculosa([dama, malo], 148), '2026-12-18');
+    expect(entrega.renglones.some((x) => x.codigo === '7654')).toBe(true);
+    expect(entrega.dudas!.join(' ')).toMatch(/con 1 curva cada uno no da el total escrito \(88\)/);
+  });
+
+  it('se puede corregir a mano con un renglón por color (mismo formato del editor)', () => {
+    const r: RenglonFamily = { codigo: '7654-NEGRO-MUJER', descripcion: 'DTS MUSCULOSA LISA', precioMayor: 10000, precioPublico: 0, cantidad: 18, talles: [{ talle: 'S', cantidad: 3 }, { talle: 'M', cantidad: 6 }, { talle: 'L', cantidad: 6 }, { talle: 'XL', cantidad: 3 }] };
+    const a = altaUllua(r).accion as Extract<NonNullable<ReturnType<typeof altaUllua>['accion']>, { tipo: 'alta' }>;
+    expect(a.titulo).toBe('Musculosa DTS Lisa Mujer Negro');
+    expect(a.variantes[0].sku).toBe('7654-NEGRO-MUJER-S');
   });
 });

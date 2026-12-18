@@ -18,6 +18,14 @@
 // como los cargados a mano; se puede cambiar en la vista previa.
 // SKU = código sin la C final ni guiones + talle (580580C → 580580S, 3419-A30C →
 // 3419A30S); etiqueta = el código tal cual (580580C).
+//
+// COLORES ESCRITOS A MANO (18-dic-2026, gax, remito 0001-00007728): a veces un
+// renglón (DTS MUSCULOSA LISA 7654, 140 u.) trae todos los colores con el mismo
+// código, y gax escribe a mano en el remito los colores y las curvas, por
+// bloque (DAMA / HOMBRE). La foto lee esas notas y el renglón se reparte en un
+// renglón por color: código «7654-NEGRO» (hombre) o «7654-NEGRO-MUJER», cada uno
+// un producto aparte con SKU «7654-NEGRO-MUJER-S». Si los colores no suman lo
+// que dice el papel, no se reparte (y la ropa sin talles no se carga).
 // ============================================================================
 import { fmt } from './controlFacturas';
 import type { EntregaFamily, RenglonFamily } from './controlFamily';
@@ -113,7 +121,9 @@ export const esCodigoCurva = (codigo: string) => /\dC$/.test(alnum(codigo));
 // ---------------------------------------------------------------------------
 // DOCUMENTO (remito o factura leído de la foto) → ENTREGA
 // ---------------------------------------------------------------------------
-export interface RenglonDocUllua { codigo: string; descripcion: string; cantidad: number; precio: number; total: number }
+/** Un bloque de colores escrito a mano (DAMA / HOMBRE): la curva, el total del bloque y los colores con sus curvas. */
+export interface GrupoColoresUllua { grupo: 'mujer' | 'hombre' | ''; curva: string; total: number; colores: { color: string; curvas: number }[] }
+export interface RenglonDocUllua { codigo: string; descripcion: string; cantidad: number; precio: number; total: number; grupos?: GrupoColoresUllua[] }
 export interface DocumentoUllua {
   tipo: 'remito' | 'factura';
   numero: string;
@@ -129,6 +139,99 @@ export interface DocumentoUllua {
 
 const fmtCurva = (c: TalleCurva[]) => `${textoCurva(c)} (${unidadesCurva(c)} u.)`;
 const casi = (a: number, b: number, tol = 1) => Math.abs(a - b) <= tol;
+
+// ---------------------------------------------------------------------------
+// COLORES ESCRITOS A MANO
+// ---------------------------------------------------------------------------
+/** «Verde militar» → «VERDE-MILITAR»; «Azul (celeste» → «AZUL-CELESTE». */
+export const slugColorUllua = (color: string) => norm(color).replace(/[^A-Z]+/g, '-').replace(/^-+|-+$/g, '');
+const RE_CODIGO_COLOR = /^([A-Z0-9]*\d[A-Z0-9]*)-((?:[A-Z]+-)*[A-Z]{2,})$/;
+/** El código de un color repartido a mano: «7654-NEGRO-MUJER» → { base: '7654', color: 'NEGRO', mujer: true }. */
+export function colorDeCodigoUllua(codigo: string): { base: string; color: string; mujer: boolean } | null {
+  const m = RE_CODIGO_COLOR.exec(String(codigo ?? '').toUpperCase().trim());
+  if (!m) return null;
+  const mujer = /(^|-)MUJER$/.test(m[2]);
+  const color = mujer ? m[2].replace(/-?MUJER$/, '') : m[2];
+  return color ? { base: m[1], color, mujer } : null;
+}
+/** Código de un color: «7654» + «Negro» (+ mujer) → «7654-NEGRO-MUJER». */
+export const codigoColorUllua = (codigo: string, color: string, mujer: boolean) => `${codigo.toUpperCase().replace(/\s+/g, '')}-${slugColorUllua(color)}${mujer ? '-MUJER' : ''}`;
+
+/** «S1 M2 L2 XL1» (o «1S 2M…») → la curva; vacío si no se entiende. */
+function curvaEscrita(texto: string): TalleCurva[] {
+  const tokens = norm(texto).replace(/[,;]/g, ' ').split(' ').filter(Boolean);
+  const out: TalleCurva[] = [];
+  for (const t of tokens) {
+    let m = RE_TALLE_N.exec(t);
+    if (m) { out.push({ talle: talleFamily(m[1]), cantidad: Number(m[2]) }); continue; }
+    m = RE_N_TALLE.exec(t);
+    if (m) { out.push({ talle: m[2], cantidad: Number(m[1]) }); continue; }
+    return [];
+  }
+  if (out.some((t, k) => out.findIndex((x) => x.talle === t.talle) !== k)) return [];
+  return out.filter((t) => t.cantidad > 0);
+}
+
+/**
+ * Reparte un renglón por los colores escritos a mano. Devuelve los renglones de cada color, o null (con el motivo en
+ * «dudas») si no se puede: curva que no se entiende, colores sin número que no se pueden deducir, o colores que no
+ * suman lo que dice el papel. Un color sin número cuenta 1 curva solo si así da justo el total escrito del bloque
+ * (o, sin total, si así da justo lo del papel).
+ */
+export function repartirColoresUllua(r: RenglonDocUllua, precioSinIva: number, dudas: string[]): RenglonFamily[] | null {
+  const codigo = String(r.codigo ?? '').toUpperCase().replace(/\s+/g, '');
+  const grupos = (r.grupos ?? []).filter((g) => g.colores?.length);
+  if (!grupos.length) return null;
+  const deCurva = esCodigoCurva(codigo);
+  const base = sinCurva(r.descripcion).replace(/\b(WOMAN|WOMEN|WMNS|MUJER|DAMA|HOMBRE|MEN|MAN)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  const leido = grupos.map((g) => `${g.grupo === 'mujer' ? 'Mujer' : g.grupo === 'hombre' ? 'Hombre' : 'Sin título'}${g.curva ? ` (${g.curva})` : ''}${g.total ? ` ${g.total}` : ''}: ${g.colores.map((c) => `${c.color} ${c.curvas || '?'}`).join(', ')}`).join(' · ');
+  const falla = (motivo: string) => { dudas.push(`${codigo}: no pude repartir los colores escritos a mano (${leido}): ${motivo} Escribí un renglón por color en «✏️ Ver o corregir» (por ejemplo ${codigo}-NEGRO-MUJER S/3 M/6 L/6 XL/3).`); return null; };
+  const sinNumero: { g: number; c: number }[] = [];
+  const curvasDe: TalleCurva[][] = [];
+  let unidades = 0, curvasTotal = 0;
+  for (const [k, g] of grupos.entries()) {
+    const c = curvaEscrita(g.curva);
+    if (!c.length) return falla(`no entiendo la curva${g.curva ? ` «${g.curva}»` : ''} del bloque ${g.grupo || k + 1}.`);
+    curvasDe.push(c);
+    const u = unidadesCurva(c);
+    const conocidas = g.colores.reduce((s, x) => s + (x.curvas || 0), 0);
+    const faltan = g.colores.map((x, i) => ({ g: k, c: i, n: x.curvas })).filter((x) => !x.n);
+    if (faltan.length && g.total) {
+      if (g.total !== (conocidas + faltan.length) * u) return falla(`${faltan.map((x) => g.colores[x.c].color).join(', ')} no tiene(n) número y con 1 curva cada uno no da el total escrito (${g.total}).`);
+    }
+    if (!faltan.length && g.total && g.total !== conocidas * u) return falla(`el bloque ${g.grupo || k + 1} suma ${conocidas * u} u. y dice ${g.total}.`);
+    sinNumero.push(...faltan);
+    unidades += (conocidas + faltan.length) * u;
+    curvasTotal += conocidas + faltan.length;
+  }
+  const delPapel = Math.round(Number(r.cantidad) || 0);
+  if (deCurva ? curvasTotal !== delPapel : unidades !== delPapel) return falla(`los colores suman ${deCurva ? `${curvasTotal} curvas` : `${unidades} u.`} y el papel dice ${delPapel}.`);
+  const porCodigo = new Map<string, RenglonFamily>();
+  for (const [k, g] of grupos.entries()) {
+    const mujer = g.grupo === 'mujer';
+    const c = curvasDe[k];
+    const u = unidadesCurva(c);
+    const precioMayor = precioSinIva > 0 ? cent(deCurva ? precioSinIva / u : precioSinIva) : 0;
+    for (const x of g.colores) {
+      const slug = slugColorUllua(x.color);
+      if (!slug) return falla(`no entiendo el color «${x.color}».`);
+      const n = x.curvas || 1;
+      const cod = codigoColorUllua(codigo, x.color, mujer);
+      const ya = porCodigo.get(cod);
+      const talles = c.map((t) => ({ talle: t.talle, cantidad: t.cantidad * n }));
+      if (ya) {
+        for (const t of talles) { const y = ya.talles.find((z) => z.talle === t.talle); if (y) y.cantidad += t.cantidad; else ya.talles.push(t); }
+        ya.cantidad += n * u;
+        dudas.push(`${cod}: el color está dos veces en lo escrito a mano; se sumaron.`);
+        continue;
+      }
+      porCodigo.set(cod, { codigo: cod, descripcion: `${base}${mujer ? ' MUJER' : ''} ${slug.replace(/-/g, ' ')}`, precioMayor, precioPublico: 0, cantidad: n * u, talles });
+    }
+  }
+  const sinN = sinNumero.map((x) => grupos[x.g].colores[x.c].color);
+  dudas.push(`${codigo}: lo repartí por los colores escritos a mano, un producto por color (${leido}).${sinN.length ? ` ${sinN.join(', ')} no tiene(n) número: puse 1 curva cada uno.` : ''} Revisalo antes de cargar.`);
+  return [...porCodigo.values()];
+}
 
 /**
  * Pasa el remito o la factura a la entrega: talles = curva × cantidad de curvas, precio c/u sin IVA en
@@ -157,6 +260,14 @@ export function entregaDeDocumentoUllua(doc: DocumentoUllua, hoy: string): { ent
     const cantidad = deCurva ? (talles.length ? talles.reduce((s, t) => s + t.cantidad, 0) : 0) : Math.round(curvas);
     const precioMayor = precioSinIva > 0 && unidadesPorCurva > 0 ? cent(precioSinIva / unidadesPorCurva) : 0;
     if (!(precioSinIva > 0)) dudas.push(`${codigo}: sin precio.`);
+    const colores = r.grupos?.length ? repartirColoresUllua(r, precioSinIva, dudas) : null;
+    if (colores) {
+      for (const c of colores) {
+        if (porCodigo.has(c.codigo)) { dudas.push(`${c.codigo} está dos veces: revisalo en «✏️ Ver o corregir».`); continue; }
+        porCodigo.set(c.codigo, c);
+      }
+      continue;
+    }
     const renglon: RenglonFamily = { codigo, descripcion: sinCurva(r.descripcion), precioMayor, precioPublico: 0, cantidad, talles };
     const ya = porCodigo.get(codigo);
     if (ya) {
@@ -197,6 +308,7 @@ export function entregaDeDocumentoUllua(doc: DocumentoUllua, hoy: string): { ent
 /** El código sin la C de la curva ni guiones: 580580C → 580580, 5101-A80C → 5101A80, 251451 → 251451. */
 export function baseUllua(codigo: string): string {
   const c = alnum(codigo);
+  if (colorDeCodigoUllua(codigo)) return c;
   return esCodigoCurva(codigo) ? c.slice(0, -1) : c;
 }
 const RE_TALLE_SKU = /^(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|TU|U)$/;
@@ -233,6 +345,7 @@ export function etiquetaEsDeUllua(etiquetas: string[] | undefined, codigo: strin
 /** Búsqueda de Shopify: SKU que empieza con los números del código o etiqueta igual al código. */
 export function busquedaUllua(codigos: string[]): string {
   return codigos.map((c) => {
+    if (colorDeCodigoUllua(c)) return `sku:${c.toUpperCase()}* OR tag:"${c.toUpperCase()}"`;
     const numeros = /^\d+/.exec(alnum(c))?.[0] || baseUllua(c);
     const tags = [...new Set([c.toUpperCase(), `${baseUllua(c)}${esCodigoCurva(c) ? 'C' : ''}`])];
     return [`sku:${numeros}*`, ...tags.map((t) => `tag:"${t}"`)].join(' OR ');
@@ -317,15 +430,37 @@ export function precioUllua(precioSinIva: number): number {
 export const costoUllua = costoFamily;
 
 /** SKU de una variante nueva: código sin la C ni guiones + talle (580580C, M → 580580M). */
-export const skuUllua = (codigo: string, talle: string) => `${baseUllua(codigo)}${talle === 'Default Title' ? '' : talleAlta(talle).replace(/[^A-Z0-9]/g, '')}`;
+export const skuUllua = (codigo: string, talle: string) => {
+  const t = talle === 'Default Title' ? '' : talleAlta(talle).replace(/[^A-Z0-9]/g, '');
+  // Color repartido a mano: «7654-NEGRO-MUJER» + S → «7654-NEGRO-MUJER-S» (gax, 18-dic-2026).
+  if (colorDeCodigoUllua(codigo)) return `${codigo.toUpperCase()}${t ? `-${t}` : ''}`;
+  return `${baseUllua(codigo)}${t}`;
+};
+
+/** Ropa que va por talles: sin talles no se carga (sería un producto de talle único con todo). */
+const CON_TALLES = ['Buzos', 'Remeras', 'Musculosas', 'Camisas', 'Bermudas', 'Pantalones', 'Short', 'Boxer'];
+
+/** Título de un color repartido a mano: «Musculosa DTS Lisa Mujer» + «Verde Militar». */
+export function tituloColorUllua(descripcion: string, codigo: string): string {
+  const cc = colorDeCodigoUllua(codigo);
+  if (!cc) return tituloUllua(descripcion);
+  const color = cc.color.replace(/-/g, ' ');
+  let d = norm(sinCurva(descripcion));
+  if (d.endsWith(` ${color}`)) d = d.slice(0, -color.length - 1);
+  if (cc.mujer && !esMujer(d)) d += ' MUJER';
+  return `${tituloUllua(d)} ${color.split(' ').map(capital).join(' ')}`.trim();
+}
 
 /** Opción «crear producto nuevo» de un artículo de Ullua. */
 export function altaUllua(r: RenglonFamily): OpcionCarga {
-  const titulo = tituloUllua(r.descripcion);
+  const cc = colorDeCodigoUllua(r.codigo);
+  const titulo = tituloColorUllua(r.descripcion, r.codigo);
   const avisos: string[] = [];
   const base = { clave: 'alta', etiqueta: `Crear producto nuevo «${titulo}»`, avisos };
   if (esCodigoCurva(r.codigo) && !r.talles.length) return { ...base, accion: null, bloqueo: 'No sé la curva (los talles) ni, por eso, el precio c/u: escribí los talles y el precio c/u sin IVA en «✏️ Ver o corregir».' };
   if (!(r.precioMayor > 0)) return { ...base, accion: null, bloqueo: 'Falta el precio: no puedo calcular el costo ni el precio de venta. Corregilo en «✏️ Ver o corregir».' };
+  const tipoRopa = tipoUllua(r.descripcion);
+  if (!r.talles.length && tipoRopa && CON_TALLES.includes(tipoRopa.productType)) return { ...base, accion: null, bloqueo: `Es ${tipoRopa.prefijo.toLowerCase()} y no tiene talles: escribí los talles${esCodigoCurva(r.codigo) ? '' : ' (o un renglón por color, por ejemplo ' + r.codigo + '-NEGRO S/1 M/2 L/3 XL/2)'} en «✏️ Ver o corregir».` };
   const variantes = r.talles.length
     ? r.talles.map((t) => ({ talle: talleAlta(t.talle), sku: skuUllua(r.codigo, t.talle), cantidad: t.cantidad }))
     : [{ talle: 'Default Title', sku: baseUllua(r.codigo), cantidad: r.cantidad }];
@@ -340,7 +475,7 @@ export function altaUllua(r: RenglonFamily): OpcionCarga {
     ...base,
     accion: {
       tipo: 'alta', titulo, productType: tipo?.productType ?? 'Indumentaria',
-      etiquetas: [r.codigo, ...(tipo?.etiquetas ?? ROPA), ...(marca ? [marca.etiqueta] : [])],
+      etiquetas: [r.codigo, ...(cc ? [cc.base] : []), ...(tipo?.etiquetas ?? ROPA), ...(marca ? [marca.etiqueta] : [])],
       gramos: tipo?.gramos ?? 400, precio: precioUllua(r.precioMayor), costo: costoUllua(r.precioMayor), vendor: marca?.vendor ?? 'Ullua',
       variantes: ordenados, ...(r.talles.length ? {} : { opcion: 'Title' }), precioEditable: true, precioBase: r.precioMayor,
     },
