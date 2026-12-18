@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   altaUllua, baseUllua, busquedaUllua, costoUllua, entregaDeDocumentoUllua, esCodigoCurva, etiquetaEsDeUllua, leerCurva,
-  precioUllua, sinCurva, talleSueltoUllua, skuEsDeUllua, skuUllua, tituloUllua, ULLUA, type DocumentoUllua,
+  ceroUllua, precioUllua, sinCurva, talleSueltoUllua, skuEsDeUllua, skuUllua, tituloUllua, ULLUA, type DocumentoUllua,
 } from '../ullua';
 import { planCargaFamily, type EstadoCarga, type ProductoCarga } from '../cargaFamily';
 import { accionesElegidas } from './fotosPrueba';
@@ -225,6 +225,19 @@ describe('Ullua: talles sueltos pegados al código (remitos 7727 y 7733, 18-dic-
     // En Shopify: la ojota «910080C.NE.BL.38.39» es de 910080C y el talle «38 / 39» es el mismo.
     expect(skuEsDeUllua('910080C.NE.BL.38.39', '910080C')).toBe(true);
     expect(skuEsDeUllua("5126'a80m", '5126-A80C')).toBe(true);
+  });
+});
+
+describe('Ullua: la O leída en lugar del cero (remito 7732, 18-dic-2026)', () => {
+  it('58008OXL es 580080XL: talle XL de 580080C', () => {
+    expect(ceroUllua('58008OXL')).toBe('580080XL');
+    expect(ceroUllua('5126-A80M')).toBe('5126-A80M');
+    expect(ceroUllua('580580XL')).toBe('580580XL');
+    const { entrega, avisos } = entregaDeDocumentoUllua(doc({ renglones: [{ codigo: '58008OXL', descripcion: 'PIZZA T-SHIRT KEITH NEGRO EXTRA LARGE', cantidad: 4, precio: 27225, total: 108900 }], total: 108900 }), '2026-12-18');
+    expect(entrega.renglones[0]).toMatchObject({ codigo: '580080C', talles: [{ talle: 'XL', cantidad: 4 }] });
+    expect(avisos.join('\n')).toMatch(/tomé la O como cero \(580080XL\)/);
+    // Entregas ya guardadas con la O: el SKU 580080XL igual es de ese código.
+    expect(skuEsDeUllua('580080XL', '58008OXL')).toBe(true);
   });
 });
 
