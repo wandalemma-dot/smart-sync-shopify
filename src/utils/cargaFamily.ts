@@ -745,8 +745,10 @@ function opcionAlta(r: RenglonFamily): OpcionCarga {
 
 /** La única variante cuyo SKU es justo el código (sin guiones ni signos: 5126-A80M = 5126'a80m); null si no hay una sola. */
 export function varianteDelCodigo(variantes: VarianteCarga[], codigo: string): VarianteCarga | null {
-  const c = String(codigo ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const vs = c ? variantes.filter((v) => String(v.sku ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '') === c) : [];
+  // La O y el 0 cuentan igual (la foto lee «58008OXL» por 580080XL).
+  const clave = (x: unknown) => String(x ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0');
+  const c = clave(codigo);
+  const vs = c ? variantes.filter((v) => clave(v.sku) === c) : [];
   return vs.length === 1 ? vs[0] : null;
 }
 

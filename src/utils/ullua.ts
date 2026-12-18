@@ -140,6 +140,15 @@ export interface DocumentoUllua {
 const fmtCurva = (c: TalleCurva[]) => `${textoCurva(c)} (${unidadesCurva(c)} u.)`;
 const casi = (a: number, b: number, tol = 1) => Math.abs(a - b) <= tol;
 
+/**
+ * Código de solo números con una O leída en lugar de un cero (18-dic-2026, remito 0001-00007732: «58008OXL» por
+ * 580080XL): la O pasa a 0. Se deja el talle o la C del final. Códigos con otras letras (5126-A80M) no se tocan.
+ */
+export function ceroUllua(codigo: string): string {
+  const m = /^([0-9O]*\d[0-9O]*)(XXL|XL|XS|S|M|L|C)?$/.exec(codigo);
+  return m && m[1].includes('O') ? `${m[1].replace(/O/g, '0')}${m[2] ?? ''}` : codigo;
+}
+
 // ---------------------------------------------------------------------------
 // UNIDADES SUELTAS: el talle pegado al código (18-dic-2026)
 // ---------------------------------------------------------------------------
@@ -289,8 +298,10 @@ export function entregaDeDocumentoUllua(doc: DocumentoUllua, hoy: string): { ent
   const porCodigo = new Map<string, RenglonFamily>();
   const sueltas = new Map<string, string[]>();
   for (const r of doc.renglones) {
-    const codigoPapel = String(r.codigo ?? '').toUpperCase().replace(/\s+/g, '');
-    if (!codigoPapel) continue;
+    const leido = String(r.codigo ?? '').toUpperCase().replace(/\s+/g, '');
+    if (!leido) continue;
+    const codigoPapel = ceroUllua(leido);
+    if (codigoPapel !== leido) avisos.push(`Leí «${leido}»: tomé la O como cero (${codigoPapel}).`);
     const suelta = r.grupos?.length ? null : talleSueltoUllua(codigoPapel, r.descripcion);
     const codigo = suelta?.curva ?? codigoPapel;
     if (suelta) sueltas.set(codigo, [...(sueltas.get(codigo) ?? []), codigoPapel]);
@@ -374,8 +385,9 @@ const RE_TALLE_SKU = /^(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|TU|U)$/;
  * o el código con la C y un separador (910280C.NEG.36.37). 5101 no es de 510101S.
  */
 export function skuEsDeUllua(sku: string, codigo: string): boolean {
-  const base = baseUllua(codigo);
-  const n = alnum(sku);
+  // La O y el 0 son iguales (la foto lee «58008OXL» por 580080XL).
+  const base = baseUllua(codigo).replace(/O/g, '0');
+  const n = alnum(sku).replace(/O/g, '0');
   if (!base || !n.startsWith(base)) return false;
   const resto = n.slice(base.length);
   if (!resto || RE_TALLE_SKU.test(resto)) return true;
