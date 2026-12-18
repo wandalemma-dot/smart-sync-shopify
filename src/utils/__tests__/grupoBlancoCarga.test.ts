@@ -1,14 +1,15 @@
 // Grupo Blanco / Timberland (16-dic-2026, gax): factura, remito y nota de crédito en foto, nota de pedido en Excel y
 // carga en Shopify. Datos armados a mano con la forma de los papeles reales (los reales no van al repositorio).
 // Shopify simulado: sin escrituras reales.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   colorDeDetalle, costoGrupoBlanco, curvaRenglon, facturaGrupoBlancoDeFoto, notaCreditoGrupoBlancoDeFoto, numeroGrupoBlanco,
   precioGrupoBlanco, remitoGrupoBlancoDeFoto, type ComprobanteGB, type RenglonGB,
 } from '../grupoBlancoPapel';
 import { analizarFacturas, aplicarNotasCredito, facturadoMasCaro, lineasNotaCredito, mensajePagos, type Factura } from '../controlFacturas';
 import { esPedidoGrupoBlanco, leerPedidoAuto, leerPedidoGrupoBlanco, notaSinTallesGB } from '../lectoresFacturas';
-import { planCargaGrupoBlanco, tipoGrupoBlanco, tituloGrupoBlanco } from '../cargaGrupoBlanco';
+import { planCargaGrupoBlanco, tipoGrupoBlanco, tituloGrupoBlanco, TABLA_TIMBERLAND_HOMBRE } from '../cargaGrupoBlanco';
+import { ejecutarCargaFamily } from './fotosPrueba';
 import type { AltaFamily, ReposicionFamily } from '../cargaFamily';
 import type { EstadoCargaId, ProductoId } from '../cargaId';
 
@@ -200,6 +201,37 @@ describe('carga de una entrega de Grupo Blanco', () => {
     expect(a.variantes.map((v) => `${v.talle}×${v.cantidad}`)).toEqual(['39×2', '40×4', '41×4', '42×6', '43×4', '44×2', '45×2']);
     expect(a.variantes.every((v) => v.sku === '')).toBe(true);
     expect(op.avisos.join(' ')).toMatch(/sin SKU: escaneá/);
+  });
+
+  it('alta de hombre: guarda la tabla de talle de Timberland en Size Conversion; mujer no', () => {
+    const op = planCargaGrupoBlanco(resultado(), vacio(), {}).items[0].opciones[0];
+    const a = op.accion as AltaFamily;
+    expect(a.tabla?.nombre).toBe('TIMBERLAND HOMBRE');
+    // El texto que pasó gax, en su orden (40.5 entre 40 y 41).
+    expect(a.tabla?.json).toBe('{"39":{"arg":"39","us":"7","eu":"40","cm":"25"},"40":{"arg":"40","us":"7.5","eu":"41","cm":"25.5"},"40.5":{"arg":"40.5","us":"8","eu":"41.5","cm":"26"},"41":{"arg":"41","us":"8.5","eu":"42","cm":"26.5"},"42":{"arg":"42","us":"9","eu":"43","cm":"27"},"42.5":{"arg":"42.5","us":"9.5","eu":"43.5","cm":"27.5"},"43":{"arg":"43","us":"10","eu":"44","cm":"28"},"44":{"arg":"44","us":"11","eu":"45","cm":"29"},"45":{"arg":"45","us":"12","eu":"46","cm":"30"},"46":{"arg":"46","us":"13","eu":"47.5","cm":"31"}}');
+    expect(op.avisos.join(' ')).toMatch(/Size Conversion/);
+    const mujer = planCargaGrupoBlanco(resultado(), vacio(), {}, new Map(), new Map([['TB0AAAA1AAA', { '39': '36' }]])).items[0].opciones[0];
+    expect((mujer.accion as AltaFamily).tabla).toBeUndefined();
+    expect(mujer.avisos.join(' ')).toMatch(/Talle 36 no está en la tabla/);
+  });
+
+  it('al crear, «Size Conversion» se guarda con el texto tal cual', async () => {
+    const plan = planCargaGrupoBlanco(resultado(), vacio(), {});
+    const llamadas: { q: string; v: Record<string, unknown> }[] = [];
+    const gql = vi.fn(async (q: string, v: Record<string, unknown> = {}) => {
+      llamadas.push({ q, v });
+      if (q.includes('productSet')) return { productSet: { product: { id: 'gid://shopify/Product/nuevo' }, userErrors: [] } };
+      if (q.includes('publishablePublish')) return { publishablePublish: { userErrors: [] } };
+      if (q.includes('metafieldsSet')) return { metafieldsSet: { metafields: [{ key: 'size_conversion' }], userErrors: [] } };
+      if (q.includes('productVariants')) return { productVariants: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } };
+      throw new Error('inesperada');
+    });
+    const res = await ejecutarCargaFamily(plan, { TB0AAAA1AAA: { clave: 'alta' } }, { gql: gql as never, reservar: async () => ({ ok: true }), terminar: async () => {}, liberar: async () => {}, clave: () => 'k' });
+    expect(res[0].estado).toBe('cargada');
+    const m = (llamadas.find((l) => l.q.includes('metafieldsSet'))!.v.metafields as Record<string, unknown>[])[0];
+    expect(m).toMatchObject({ ownerId: 'gid://shopify/Product/nuevo', namespace: 'custom', key: 'size_conversion', type: 'json' });
+    expect(m.value).toBe(TABLA_TIMBERLAND_HOMBRE);
+    expect(JSON.parse(m.value as string)['40.5']).toEqual({ arg: '40.5', us: '8', eu: '41.5', cm: '26' });
   });
 
   it('SKU escaneado va al talle (EAN también como código de barras)', () => {
