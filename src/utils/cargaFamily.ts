@@ -743,16 +743,28 @@ function opcionAlta(r: RenglonFamily): OpcionCarga {
   };
 }
 
+/** La única variante cuyo SKU es justo el código (sin guiones ni signos: 5126-A80M = 5126'a80m); null si no hay una sola. */
+export function varianteDelCodigo(variantes: VarianteCarga[], codigo: string): VarianteCarga | null {
+  const c = String(codigo ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const vs = c ? variantes.filter((v) => String(v.sku ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '') === c) : [];
+  return vs.length === 1 ? vs[0] : null;
+}
+
 function opcionReposicion(r: RenglonFamily, p: ProductoCarga | undefined, fila: FilaFamily | undefined, porNombre: string | null, m: Marketplace = FAMILY): OpcionCarga {
   if (!p) return { clave: 'falta', etiqueta: 'Producto que no pude leer', accion: null, bloqueo: 'No pude leer ese producto en Shopify.', avisos: [] };
   const avisos: string[] = [];
   const base = { clave: `repo:${p.id}`, etiqueta: `Sumar el stock en «${p.titulo}»${porNombre ? ` (${porNombre})` : ''}`, avisos };
   const lineas: LineaReposicion[] = [];
   const faltan: string[] = [], dobles: string[] = [], sinControl: string[] = [];
-  const pares = r.talles.length ? r.talles : p.variantes.length === 1 ? [{ talle: p.variantes[0].talle, cantidad: r.cantidad }] : null;
+  // Ullua (18-dic-2026, gax: «la remera sí existe»): el remito trae la unidad suelta con el talle pegado al código
+  // (5126-A80M) y sin talles; si una sola variante tiene justo ese código como SKU (5126'a80m), es ese talle.
+  const delSku = !r.talles.length && p.variantes.length > 1 && m.talleDelSku ? varianteDelCodigo(p.variantes, r.codigo) : null;
+  if (delSku) avisos.push(`El papel no trae el talle, pero el código ${r.codigo} es el SKU del talle ${delSku.talle} (${delSku.sku}): se suma ahí.`);
+  const pares = r.talles.length ? r.talles : p.variantes.length === 1 ? [{ talle: p.variantes[0].talle, cantidad: r.cantidad }]
+    : delSku ? [{ talle: delSku.talle, cantidad: r.cantidad }] : null;
   if (!pares) return { ...base, accion: null, bloqueo: m.sinTalles ?? 'La planilla no trae talles y el producto tiene varios: cargalo a mano.' };
   for (const t of pares) {
-    const vs = r.talles.length ? p.variantes.filter((v) => talleFamily(v.talle) === talleFamily(t.talle)) : p.variantes;
+    const vs = r.talles.length || delSku ? p.variantes.filter((v) => talleFamily(v.talle) === talleFamily(t.talle)) : p.variantes;
     if (!vs.length) { faltan.push(t.talle); continue; }
     if (vs.length > 1) { dobles.push(t.talle); continue; }
     if (!vs[0].seguimiento || !vs[0].inventoryItemId) { sinControl.push(t.talle); continue; }
@@ -783,6 +795,8 @@ export interface Marketplace extends BuscadorShopify {
   alta: (r: RenglonFamily) => OpcionCarga;
   /** El costo que tiene que tener en Shopify un artículo de la entrega (para avisar si es otro). */
   costoEsperado?: (r: RenglonFamily) => number | null;
+  /** Ullua: sin talles en el papel, el talle sale de la variante cuyo SKU es el código (5126-A80M → talle M). */
+  talleDelSku?: boolean;
   /** Servant: qué decir cuando el artículo no tiene talles y el producto tiene varios. */
   sinTalles?: string;
 }

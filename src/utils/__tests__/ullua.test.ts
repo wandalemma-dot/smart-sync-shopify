@@ -166,6 +166,30 @@ describe('Ullua: productos de Shopify y altas', () => {
   });
 });
 
+describe('Ullua: unidad suelta con el talle en el código (18-dic-2026)', () => {
+  const remera = (sku: (t: string) => string): ProductoCarga => ({
+    id: 'P1', titulo: 'Remera Thrasher Godzilla Mujer Negro', estado: 'ACTIVE', etiquetas: ['5126A80C'],
+    variantes: ['S', 'M', 'L', 'XL'].map((t, i) => ({ id: `v${i}`, talle: t, sku: sku(t), inventoryItemId: `inv${i}`, seguimiento: true, disponible: 1 })),
+  });
+  const planDe = (p: ProductoCarga) => {
+    const { entrega } = entregaDeDocumentoUllua(doc({ renglones: [{ codigo: '5126-A80M', descripcion: 'TH T-SHIRT WOMEN GODZILLA NEGRO Medium', cantidad: 2, precio: 26015, total: 52030 }] }), '2026-12-18');
+    const e: EntregaFamily = { ...entrega, id: 'U9', shopify: { fecha: 'x', codigos: { '5126-A80M': [] } } };
+    const r = controlarEntregaFamily(e, null, [e], { nombre: 'Ullua', sinRemito: true, costoEsperado: ULLUA.costoEsperado });
+    return planCargaFamily(r, { locationId: LOC, posId: null, porCodigo: { '5126-A80M': ['P1'] }, familia: [], productos: { P1: p } }, {}, ULLUA);
+  };
+  it('el SKU 5126\'a80m es el talle M: suma 2 en el M', () => {
+    const plan = planDe(remera((t) => `5126'a80${t.toLowerCase()}`));
+    expect(plan.items[0].estado).toBe('listo');
+    const op = plan.items[0].opciones[0];
+    expect(op.accion).toMatchObject({ tipo: 'reposicion', lineas: [{ talle: 'M', actual: 1, suma: 2 }] });
+    expect(op.avisos.join(' ')).toMatch(/es el SKU del talle M/);
+  });
+  it('si ninguna variante tiene ese SKU (o hay dos), no adivina', () => {
+    expect(planDe(remera((t) => `OTRO${t}`)).items[0].estado).toBe('bloqueado');
+    expect(planDe(remera(() => '5126A80M')).items[0].estado).toBe('bloqueado');
+  });
+});
+
 describe('Ullua: planilla de ingreso y Trello', () => {
   it('remito: «ULLUA», número y monto del remito; factura: «FAC.OK - número» con el remito que menciona', () => {
     expect(filaPlanillaFamily({ fecha: '2026-11-18', remito: '0001-00007680', hoy: '2026-11-19', proveedor: 'ULLUA', monto: 968000 }))
