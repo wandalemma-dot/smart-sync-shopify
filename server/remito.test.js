@@ -81,6 +81,26 @@ describe('lectura de la foto del remito', () => {
       .toMatchObject({ tipo: 'remito', fecha: '', renglones: [{ codigo: 'X1C', cantidad: 0, precio: 0 }] });
   });
 
+  it('Ullua (18-dic-2026): lee los colores escritos a mano por bloque (DAMA / HOMBRE) y los limpia', async () => {
+    const { create, cliente: c } = cliente(json({
+      tipo: 'remito', numero: '0001-00007728', fecha: '2026-12-15', remito: '', subtotal: 0, iva: 0, total: 1694000, dudas: [],
+      renglones: [{ codigo: '7654', descripcion: 'DTS MUSCULOSA LISA', cantidad: 140, precio: 12100, total: 1694000, grupos: [
+        { grupo: 'mujer', curva: 'S1 M2 L2 XL1', total: 60, colores: [{ color: '-Blanco', curvas: 2 }, { color: '  ', curvas: 1 }, { color: 'Negro', curvas: 3 }] },
+        { grupo: 'otro', curva: 'S1 M2 L3 XL2', total: -5, colores: [{ color: 'Verde', curvas: 1.5 }] },
+        { grupo: 'hombre', curva: 'x', total: 80, colores: [] },
+      ] }],
+    }));
+    const r = await leerRemito({ fotos: [foto], cliente: c, tipo: 'ullua' });
+    const pedido = create.mock.calls[0][0];
+    expect(pedido.output_config.format.schema.properties.renglones.items.properties.grupos.items.properties.grupo.enum).toEqual(['mujer', 'hombre', '']);
+    expect(pedido.messages[0].content.at(-1).text).toMatch(/DAMA o MUJER/);
+    expect(r.renglones[0].grupos).toEqual([
+      { grupo: 'mujer', curva: 'S1 M2 L2 XL1', total: 60, colores: [{ color: 'Blanco', curvas: 2 }, { color: 'Negro', curvas: 3 }] },
+      { grupo: '', curva: 'S1 M2 L3 XL2', total: 0, colores: [{ color: 'Verde', curvas: 0 }] },
+    ]);
+    expect(normalizarUllua({ renglones: [{ codigo: '1', cantidad: 1 }] }).renglones[0]).not.toHaveProperty('grupos');
+  });
+
   it('Reef (26-nov-2026): remito de New Arrecife sin precios, con su esquema; el código sin el guion', async () => {
     const { create, cliente: c } = cliente(json({
       numero: '0067-00003073', fecha: '2026-11-25', dudas: [],
