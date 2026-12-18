@@ -131,7 +131,7 @@ describe('Family: control de la entrega', () => {
     expect(short.cambiosPrecio).toEqual([]);
     expect(short.tallesNuevos).toEqual([]); // 2XL ya existe como XXL
     const pant = r.filas.find((f) => f.codigo === 'GSKPT23')!;
-    expect(pant.cambiosPrecio).toEqual(['Precio público: Family dice $ 98.000,00 y en Shopify está a $ 89.000,00.']);
+    expect(pant.cambiosPrecio).toEqual(['Precio: Family da $ 98.000,00 y en Shopify está a $ 89.000,00 (la carga lo sube).']);
     expect(pant.tallesNuevos).toEqual(['3XL']);
   });
 

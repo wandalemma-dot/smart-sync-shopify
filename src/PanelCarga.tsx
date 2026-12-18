@@ -238,7 +238,8 @@ function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onT
         </div>
       </div>}
       {a?.tipo === 'reposicion' && !op?.partes && <Reposicion a={a} enFilas={onCantidad && (onDestino || onTalleId) && it.talles?.length ? it.talles.map((t) => t.destino ?? '') : []} />}
-      {a?.tipo === 'reposicion' && !op?.partes && a.ajuste && <Ajuste a={a.ajuste} precio={eleccion?.precio} onPrecio={(precio) => onElegir({ precio })} />}
+      {a?.tipo === 'reposicion' && !op?.partes && a.ajuste && a.ajuste.regla !== 'auto' && <Ajuste a={a.ajuste} precio={eleccion?.precio} onPrecio={(precio) => onElegir({ precio })} />}
+      {op?.cambios?.map((x, i) => <div key={`c${i}`} style={{ marginTop: 6, fontSize: '0.8rem', opacity: 0.9 }}>💲 {x}</div>)}
       {op?.avisos.map((x, i) => <div key={i} style={{ color: AMARILLO, marginTop: 6, fontSize: '0.8rem' }}>⚠️ {x}</div>)}
       </div>
     </div>

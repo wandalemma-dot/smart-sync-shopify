@@ -41,7 +41,8 @@ import {
 } from './utils/cargaFamily';
 import { ResultadosCarga } from './ResultadosCarga';
 import { leerTextoRemito, textoRemito } from './utils/lectoresFacturas';
-import { shopifyGraphQL } from './utils/shopify';
+import { actualizarPreciosManualmente, shopifyGraphQL } from './utils/shopify';
+import { precioYCostoAntes } from './utils/cargaId';
 import {
   adjuntarATrello, anotarEnPlanilla, apiControl, archivosFamily, botonChico, crearEnTrello, listasDeTrello, botonPrincipal, enlace, fechaAr, hoy, inputSt, leerFotos, mensaje, slug, td, th,
 } from './utils/entregasUi';
@@ -56,18 +57,18 @@ type ProvMarket = 'family' | 'ullua' | 'reef' | 'servant';
 interface Config { prov: ProvMarket; m: Marketplace; opciones: OpcionesControl; planilla: string; unPapel: boolean; reef: boolean }
 const REEF_SIN_LISTA = marketplaceReef(null);
 const CONFIG: Record<ProvMarket, Config> = {
-  family: { prov: 'family', m: FAMILY, opciones: {}, planilla: 'Familyarg', unPapel: false, reef: false },
+  family: { prov: 'family', m: FAMILY, opciones: { costoEsperado: FAMILY.costoEsperado, precioEsperado: FAMILY.precioEsperado }, planilla: 'Familyarg', unPapel: false, reef: false },
   ullua: {
     prov: 'ullua', m: ULLUA, planilla: 'ULLUA', unPapel: true, reef: false,
-    opciones: { nombre: 'Ullua', mayor: 'c/u sin IVA', sinRemito: true, costoEsperado: ULLUA.costoEsperado },
+    opciones: { nombre: 'Ullua', mayor: 'c/u sin IVA', sinRemito: true, costoEsperado: ULLUA.costoEsperado, precioEsperado: ULLUA.precioEsperado },
   },
   reef: {
     prov: 'reef', m: REEF_SIN_LISTA, planilla: 'REEF', unPapel: true, reef: true,
-    opciones: { nombre: 'Reef', mayor: 'PMV', sinRemito: true, costoEsperado: REEF_SIN_LISTA.costoEsperado },
+    opciones: { nombre: 'Reef', mayor: 'PMV', sinRemito: true, costoEsperado: REEF_SIN_LISTA.costoEsperado, precioEsperado: REEF_SIN_LISTA.precioEsperado },
   },
   servant: {
     prov: 'servant', m: SERVANT, planilla: 'SERVANT', unPapel: true, reef: false,
-    opciones: { nombre: 'Servant', mayor: 'lista', sinRemito: true, costoEsperado: SERVANT.costoEsperado },
+    opciones: { nombre: 'Servant', mayor: 'lista', sinRemito: true, costoEsperado: SERVANT.costoEsperado, precioEsperado: SERVANT.precioEsperado },
   },
 };
 
@@ -143,7 +144,7 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
   const cfg = useMemo<Config>(() => {
     if (prov !== 'reef') return CONFIG[prov];
     const m = marketplaceReef(lista);
-    return { ...CONFIG.reef, m, opciones: { ...CONFIG.reef.opciones, costoEsperado: m.costoEsperado } };
+    return { ...CONFIG.reef, m, opciones: { ...CONFIG.reef.opciones, costoEsperado: m.costoEsperado, precioEsperado: m.precioEsperado } };
   }, [prov, lista]);
   const nombre = cfg.m.nombre, sucursal = cfg.m.sucursal;
   const api = useMemo(() => (body?: object) => (body ? apiControl({ proveedor: prov, ...body }) : apiControl(undefined, prov)), [prov]);
@@ -333,7 +334,7 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
     if (!res.altas && !res.reposiciones) return;
     const texto = [`Se va a cargar en Shopify (${sucursal}):`, ...res.lineas, '',
       `${res.altas} producto(s) nuevo(s) y ${res.reposiciones} reposición(es), ${res.unidades} unidades en total.`,
-      'Los precios de los productos que ya existen no se tocan. ¿Confirmás?'].join('\n');
+      'En los que ya existen se pone el costo nuevo en todos los talles y se sube el precio si está más barato (nunca se baja). ¿Confirmás?'].join('\n');
     if (!confirm(texto)) return;
     const eid = plan.entregaId;
     const entrega = resultados.find((x) => x.entrega.id === eid);
@@ -349,6 +350,8 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
         liberar: async (codigo) => { await api({ accion: 'liberarCarga', entregaId: eid, codigo }); },
         clave: () => crypto.randomUUID(),
         buscador: cfg.m,
+        // 18-dic-2026 (gax): precio y costo del papel, antes de sumar el stock (si no se pueden escribir, no se suma).
+        antes: precioYCostoAntes(actualizarPreciosManualmente),
         onProgreso: (h, t) => setOcupado(`Cargando en Shopify… ${h} de ${t}. No cierres esta página.`),
       });
       setAvisos([]);
@@ -359,7 +362,13 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
       if (algo && entrega) setAvisoAdmin(mailAdmin(entrega, todas));
       if (algo && entrega && !yaAnotada) setAvisos([await anotarFamily(entrega, todas), ...await tarjetaFamily(entrega)]);
     } catch (e) { setAvisos([`La carga se cortó: ${mensaje(e)} Revisá en Shopify qué quedó cargado antes de volver a intentar.`]); }
-    finally { setOcupado(''); await recargar(); }
+    finally {
+      setOcupado('');
+      // Se vuelve a mirar Shopify para que los avisos de precio y costo muestren lo que quedó (18-dic-2026, gax).
+      const e = entrega?.entrega;
+      if (e) { try { await api({ accion: 'guardarEntrega', entrega: { ...e, shopify: await consultarShopifyFamily(e.renglones.map((x) => x.codigo), shopifyGraphQL, cfg.m) } }); } catch { /* queda la consulta anterior */ } }
+      await recargar();
+    }
   }
 
   /** El mail a administración de la entrega, con todo lo cargado de ella (lo envía la persona). */
@@ -490,12 +499,12 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
         {aMano !== null && <EditorTexto texto={aMano} onTexto={setAMano} onGuardar={guardarAMano} onCancelar={() => setAMano(null)} ayuda={ayudaDe(cfg)} etiqueta="💾 Guardar y controlar" />}
         <p style={{ fontSize: '0.8rem', opacity: 0.75, margin: '8px 0 0' }}>
           {cfg.prov === 'servant'
-            ? <>Subí la foto del remito de Hindistri (escrito a mano). Leo el código, el modelo y la cantidad de cada renglón; como no trae talles, después abrís la entrega y en «👟 Talles que entraron» escribís cuántos pares llegaron de cada talle (podés cambiar las cantidades, agregar o quitar artículos). Con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. Los nuevos se crean con SKU y código de barras como los lee el escáner (SV0200%41), costo = lista − 15% y venta terminada en 990 con 49% de margen (se puede cambiar). Los precios de lo que ya existe no los toco.</>
+            ? <>Subí la foto del remito de Hindistri (escrito a mano). Leo el código, el modelo y la cantidad de cada renglón; como no trae talles, después abrís la entrega y en «👟 Talles que entraron» escribís cuántos pares llegaron de cada talle (podés cambiar las cantidades, agregar o quitar artículos). Con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. Los nuevos se crean con SKU y código de barras como los lee el escáner (SV0200%41), costo = lista − 15% y venta terminada en 990 con 49% de margen (se puede cambiar). En lo que ya existe pongo el costo nuevo en todos los talles y subo el precio si está más barato (nunca lo bajo).</>
             : cfg.reef
-            ? <>Subí el remito de New Arrecife: el Excel (remito digital, lo más seguro) o, si no lo tenés, la foto o el PDF. No trae precios: el PMV, el PVP y la curva salen de la lista de precios. Los talles salen de la curva × la cantidad de curvas que llegaron; los de EE.UU. (parte del calzado y las ojotas) se escriben a mano. Costo = PMV − 15% (contrato); los nuevos se crean con el PVP de la lista (se puede cambiar). Con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. Los precios de lo que ya existe no los toco.</>
+            ? <>Subí el remito de New Arrecife: el Excel (remito digital, lo más seguro) o, si no lo tenés, la foto o el PDF. No trae precios: el PMV, el PVP y la curva salen de la lista de precios. Los talles salen de la curva × la cantidad de curvas que llegaron; los de EE.UU. (parte del calzado y las ojotas) se escriben a mano. Costo = PMV − 15% (contrato); los nuevos se crean con el PVP de la lista (se puede cambiar). Con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. En lo que ya existe pongo el costo nuevo en todos los talles y subo el precio si está más barato (nunca lo bajo).</>
             : cfg.unPapel
-            ? <>Subí la foto del remito (los precios traen IVA: los divido por 1,21) o de la factura (sin IVA). El precio de cada renglón es el de la curva: lo divido por las unidades de la curva (S1 M2 L3 XL2 = 8; mujer S2 M2 L2 XL2). Costo = precio c/u sin IVA − 15%; los nuevos se crean con el precio c/u × 2 (se puede cambiar). Te digo cuáles son nuevos y cuáles reposición, y con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. Los precios de lo que ya existe no los toco.</>
-            : <>Family no factura: controlo la planilla contra el remito, te digo qué artículos son nuevos y cuáles reposición (los busco en Shopify) y te aviso si cambió algún precio. Con «⬆️ Cargar en Shopify» creo los nuevos y sumo la reposición en {sucursal}, siempre con tu confirmación. Los precios de lo que ya existe no los toco.</>}
+            ? <>Subí la foto del remito (los precios traen IVA: los divido por 1,21) o de la factura (sin IVA). El precio de cada renglón es el de la curva: lo divido por las unidades de la curva (S1 M2 L3 XL2 = 8; mujer S2 M2 L2 XL2). Costo = precio c/u sin IVA − 15%; los nuevos se crean con el precio c/u × 2 (se puede cambiar). Te digo cuáles son nuevos y cuáles reposición, y con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. En lo que ya existe pongo el costo nuevo en todos los talles y subo el precio si está más barato (nunca lo bajo).</>
+            : <>Family no factura: controlo la planilla contra el remito, te digo qué artículos son nuevos y cuáles reposición (los busco en Shopify) y te aviso si cambió algún precio. Con «⬆️ Cargar en Shopify» creo los nuevos y sumo la reposición en {sucursal}, siempre con tu confirmación. En lo que ya existe pongo el costo nuevo en todos los talles y subo el precio si está más barato (nunca lo bajo).</>}
         </p>
       </div>
 
@@ -704,12 +713,12 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, cerrada, cerradaAMano
       </div>}
       {plan && <PanelCarga plan={plan} ocupado={ocupado} onConfirmar={onConfirmar} onCancelar={onCancelarCarga} sucursal={cfg.m.sucursal} onCantidad={onCantidad}
         explicacion={servant
-          ? 'Los nuevos se crean activos y solo en Point of Sale, con SKU y código de barras como los lee el escáner (SV0200%41), el costo lista − 15% y la venta terminada en 990 con 49% de margen (la podés cambiar). La reposición se SUMA a lo que hay. Los precios de lo que ya existe no se tocan.'
+          ? 'Los nuevos se crean activos y solo en Point of Sale, con SKU y código de barras como los lee el escáner (SV0200%41), el costo lista − 15% y la venta terminada en 990 con 49% de margen (la podés cambiar). La reposición se SUMA a lo que hay. En lo que ya existe se pone el costo nuevo en todos los talles y se sube el precio si está más barato (nunca se baja).'
           : cfg.reef
-          ? 'Los nuevos se crean activos y solo en Point of Sale (las fotos se agregan a mano), con el PVP de la lista (lo podés cambiar) y el costo PMV − 15%. La reposición se SUMA a lo que hay. Los precios de lo que ya existe no se tocan.'
+          ? 'Los nuevos se crean activos y solo en Point of Sale (las fotos se agregan a mano), con el PVP de la lista (lo podés cambiar) y el costo PMV − 15%. La reposición se SUMA a lo que hay. En lo que ya existe se pone el costo nuevo en todos los talles y se sube el precio si está más barato (nunca se baja).'
           : cfg.unPapel
-          ? 'Los nuevos se crean activos y solo en Point of Sale (las fotos se agregan a mano), con el precio c/u sin IVA × 2 al 999 (lo podés cambiar) y el costo c/u sin IVA − 15%. La reposición se SUMA a lo que hay. Los precios de lo que ya existe no se tocan.'
-          : 'Los nuevos se crean activos y solo en Point of Sale (las fotos se agregan a mano), con el precio público de la planilla y el costo por mayor − 15%. La reposición se SUMA a lo que hay. Los precios de lo que ya existe no se tocan.'} />}
+          ? 'Los nuevos se crean activos y solo en Point of Sale (las fotos se agregan a mano), con el precio c/u sin IVA × 2 al 999 (lo podés cambiar) y el costo c/u sin IVA − 15%. La reposición se SUMA a lo que hay. En lo que ya existe se pone el costo nuevo en todos los talles y se sube el precio si está más barato (nunca se baja).'
+          : 'Los nuevos se crean activos y solo en Point of Sale (las fotos se agregan a mano), con el precio público de la planilla y el costo por mayor − 15%. La reposición se SUMA a lo que hay. En lo que ya existe se pone el costo nuevo en todos los talles y se sube el precio si está más barato (nunca se baja).'} />}
 
       {editando === 'talles' && <TallesServant entrega={e} ocupado={ocupado} onCancelar={() => setEditando(null)}
         onGuardar={async (nueva, av) => { const ok = await onGuardarEntrega(nueva); if (ok) { setEditando(null); setAvisosTalles(['Talles guardados.', ...av]); } return ok; }} />}

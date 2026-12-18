@@ -155,14 +155,18 @@ describe('Ullua: productos de Shopify y altas', () => {
     expect(r.motivos.join('\n')).toMatch(/Costo: con este precio da \$\s?42\.500.* Shopify está a \$\s?38\.250/);
     const p: ProductoCarga = {
       id: 'P1', titulo: 'Buzo Spitfire OG Classic Gris Melange', estado: 'ACTIVE', etiquetas: ['580580C'],
-      variantes: ['S', 'M', 'L', 'XL'].map((t, i) => ({ id: `v${i}`, talle: t, sku: `580580${t}`, inventoryItemId: `inv${i}`, seguimiento: true, disponible: i ? 1 : null })),
+      variantes: ['S', 'M', 'L', 'XL'].map((t, i) => ({ id: `v${i}`, talle: t, sku: `580580${t}`, inventoryItemId: `inv${i}`, seguimiento: true, disponible: i ? 1 : null, precio: 99999, costo: 38250, martinez: null })),
     };
     const plan = planCargaFamily(r, { locationId: LOC, posId: null, porCodigo: { '580580C': ['P1'] }, familia: [], productos: { P1: p } }, {}, ULLUA);
     expect(plan.items[0].estado).toBe('listo');
     const op = plan.items[0].opciones[0];
     expect(op.accion).toMatchObject({ tipo: 'reposicion', lineas: [{ talle: 'S', actual: null, suma: 1 }, { talle: 'M', actual: 1, suma: 2 }, { talle: 'L', actual: 1, suma: 3 }, { talle: 'XL', actual: 1, suma: 2 }] });
     expect(op.avisos.join(' ')).toMatch(/no está dado de alta en ULLUA \(Thrasher - Spitfire - DTS\)/);
-    expect(op.avisos.join(' ')).toMatch(/Ullua cambió el precio/);
+    // 18-dic-2026 (gax): el costo nuevo va a todos los talles; el precio ya es el de Ullua (c/u × 2).
+    expect(op.avisos.join(' ')).not.toMatch(/a mano/);
+    expect(op.cambios).toEqual(['Costo: $ 38.250,00 → $ 42.500,00 en todos los talles.']);
+    expect(op.accion).toMatchObject({ ajuste: { regla: 'auto', costoNuevo: 42500, costos: [{ id: 'v0' }, { id: 'v1' }, { id: 'v2' }, { id: 'v3' }], variantes: [] } });
+    expect(accionesElegidas(plan, {})[0].accion).toMatchObject({ ajuste: { precio: undefined } });
   });
 });
 

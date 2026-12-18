@@ -109,7 +109,11 @@ export function firmaCarga(fecha: string, r: Pick<RenglonFamily, 'codigo' | 'can
 // ---------------------------------------------------------------------------
 // LO QUE HAY EN SHOPIFY (solo lectura)
 // ---------------------------------------------------------------------------
-export interface VarianteCarga { id: string; talle: string; sku: string; inventoryItemId: string; seguimiento: boolean; disponible: number | null }
+export interface VarianteCarga {
+  id: string; talle: string; sku: string; inventoryItemId: string; seguimiento: boolean; disponible: number | null;
+  /** Precio y costo de hoy (null = no se sabe) y disponible en Martínez (null = sin alta o no se sabe). */
+  precio?: number | null; costo?: number | null; martinez?: number | null;
+}
 export interface ProductoCarga { id: string; titulo: string; estado: string; etiquetas: string[]; variantes: VarianteCarga[] }
 export interface ProductoLista { id: string; titulo: string; estado: string; etiquetas: string[] }
 export interface EstadoCarga {
@@ -325,10 +329,13 @@ const Q_FAMILY = (q: string) => `query($cursor: String) {
     nodes { id title status tags }
   }
 }`;
-const Q_PRODUCTO = `query($id: ID!, $loc: ID!) {
+// Precio, costo y stock de Martínez: para actualizar precio y costo al cargar (18-dic-2026, gax).
+const Q_PRODUCTO = `query($id: ID!, $loc: ID!, $mar: ID!) {
   product(id: $id) {
     id title status tags
-    variants(first: 100) { nodes { id title sku inventoryItem { id tracked inventoryLevel(locationId: $loc) { quantities(names: ["available"]) { name quantity } } } } }
+    variants(first: 100) { nodes { id title sku price inventoryItem { id tracked unitCost { amount }
+      inventoryLevel(locationId: $loc) { quantities(names: ["available"]) { name quantity } }
+      martinez: inventoryLevel(locationId: $mar) { quantities(names: ["available"]) { name quantity } } } } }
   }
 }`;
 
@@ -336,7 +343,11 @@ interface Pagina<T> { pageInfo: { hasNextPage: boolean; endCursor: string | null
 type NodoVariante = { sku: string | null; product: { id: string; tags?: string[] } };
 type NodoProducto = {
   id: string; title: string; status: string; tags?: string[];
-  variants: { nodes: { id: string; title: string; sku: string | null; inventoryItem: { id: string; tracked: boolean; inventoryLevel: { quantities: { name: string; quantity: number }[] } | null } | null }[] };
+  variants: { nodes: { id: string; title: string; sku: string | null; price?: string | null; inventoryItem: {
+    id: string; tracked: boolean; unitCost?: { amount: string | number } | null;
+    inventoryLevel: { quantities: { name: string; quantity: number }[] } | null;
+    martinez?: { quantities: { name: string; quantity: number }[] } | null;
+  } | null }[] };
 };
 
 /** Productos que llevan el código en el SKU o en una etiqueta (lectura). */
@@ -364,6 +375,7 @@ export async function leerEstadoCarga(renglones: RenglonFamily[], gql: Gql, m: M
   const suc = (await gql(Q_SUCURSALES)) as { locations: { nodes: { id: string; name: string }[] } };
   const loc = suc.locations.nodes.find((l) => mismaSucursal(l.name, m.sucursal));
   if (!loc) throw new Error(`No encontré la sucursal ${m.sucursal} en Shopify. No se cargó nada.`);
+  const mar = suc.locations.nodes.find((l) => mismaSucursal(l.name, 'DEPOSITO MARTINEZ'));
   const can = (await gql(Q_CANALES)) as { publications: { nodes: { id: string; name: string }[] } };
   const pos = can.publications.nodes.find((p) => {
     const n = String(p.name || '').toLowerCase();
@@ -387,7 +399,7 @@ export async function leerEstadoCarga(renglones: RenglonFamily[], gql: Gql, m: M
   for (const r of sinProducto) for (const c of candidatosPorNombre(r.descripcion, familia).slice(0, 4)) ids.add(c.id);
   const productos: Record<string, ProductoCarga> = {};
   for (const id of ids) {
-    const d = (await gql(Q_PRODUCTO, { id, loc: loc.id })) as { product: NodoProducto | null };
+    const d = (await gql(Q_PRODUCTO, { id, loc: loc.id, mar: mar?.id ?? loc.id })) as { product: NodoProducto | null };
     const p = d.product;
     if (!p) continue;
     productos[id] = {
@@ -395,10 +407,15 @@ export async function leerEstadoCarga(renglones: RenglonFamily[], gql: Gql, m: M
       variantes: p.variants.nodes.map((v) => {
         const nivel = v.inventoryItem?.inventoryLevel;
         const q = nivel?.quantities.find((x) => x.name === 'available');
+        const qm = v.inventoryItem?.martinez?.quantities.find((x) => x.name === 'available');
+        const num = (x: unknown) => (x === null || x === undefined || x === '' || !Number.isFinite(Number(x)) ? null : Number(x));
         return {
           id: v.id, talle: v.title, sku: v.sku || '', inventoryItemId: v.inventoryItem?.id || '', seguimiento: !!v.inventoryItem?.tracked,
           // Sin nivel = la variante no está dada de alta en FAMILYARG (no es cero).
           disponible: nivel ? (Number.isFinite(Number(q?.quantity)) ? Number(q!.quantity) : null) : null,
+          precio: num(v.price), costo: num(v.inventoryItem?.unitCost?.amount),
+          // Sin la sucursal Martínez no se sabe: se toma como desconocido (el servidor igual protege el costo).
+          martinez: mar && v.inventoryItem?.martinez ? num(qm?.quantity) : null,
         };
       }),
     };
@@ -536,8 +553,11 @@ export interface AjustePrecio {
   conservan: { talle: string; stock: number; costo: number | null; motivo?: string }[];
   /** Precio elegido por la usuaria (si hace falta cambiarlo). */
   precio?: number;
-  /** Target (19-nov-2026, gax): el precio llega si es al menos `sugerido` = lista × 2, subida al 50% de margen si no llega. */
-  regla?: 'x2';
+  /**
+   * Target (19-nov-2026, gax): 'x2' = el precio llega si es al menos `sugerido` = lista × 2, subida al 50% de margen si no llega.
+   * Marketplaces (18-dic-2026, gax): 'auto' = la carga ya decidió el precio (`precio`, solo para subirlo) y el costo; no se elige nada.
+   */
+  regla?: 'x2' | 'auto';
   /** Target: la lista × 2 sola, para mostrar si el mínimo se subió al 50%. */
   listaX2?: number;
   /** Con regla 'x2': cómo se llama la regla en pantalla (Grupo Blanco: «lista × 1,90»). Sin esto, «lista × 2». */
@@ -565,6 +585,7 @@ export const llegaAl50 = (precio: number, costo: number) => precio > 0 && costo 
  * los básicos tienen precio impuesto: la alerta se muestra pero no obliga.
  */
 export function precioAEscribir(a: AjustePrecio, elegido?: number): number | null {
+  if (a.regla === 'auto') return a.precio ?? null;
   // Clásico protegido (gax, 3-dic-2026): nunca baja; si está debajo del sugerido (lista × 1,87) sube solo al sugerido.
   if (a.protegido) return a.sugerido > 0 && (a.precioActual === null || a.precioActual < a.sugerido) ? a.sugerido : null;
   const p = elegido ?? a.precio;
@@ -600,6 +621,8 @@ export function leerPrecio(s: string): number | undefined {
 
 export interface OpcionCarga {
   clave: string; etiqueta: string; accion: AltaFamily | ReposicionFamily | null; bloqueo?: string; avisos: string[];
+  /** Marketplaces (18-dic-2026): lo que la carga cambia de precio y costo (informativo, no es un aviso). */
+  cambios?: string[];
   separar?: SepararId[]; separarAplicado?: boolean; modoVenta?: ModoVenta;
   /** Unidades vendidas en iD que se pueden pasar a Martínez (preparación abierta, no en curso). */
   movibles?: number;
@@ -752,7 +775,7 @@ export function varianteDelCodigo(variantes: VarianteCarga[], codigo: string): V
   return vs.length === 1 ? vs[0] : null;
 }
 
-function opcionReposicion(r: RenglonFamily, p: ProductoCarga | undefined, fila: FilaFamily | undefined, porNombre: string | null, m: Marketplace = FAMILY): OpcionCarga {
+function opcionReposicion(r: RenglonFamily, p: ProductoCarga | undefined, _fila: FilaFamily | undefined, porNombre: string | null, m: Marketplace = FAMILY): OpcionCarga {
   if (!p) return { clave: 'falta', etiqueta: 'Producto que no pude leer', accion: null, bloqueo: 'No pude leer ese producto en Shopify.', avisos: [] };
   const avisos: string[] = [];
   const base = { clave: `repo:${p.id}`, etiqueta: `Sumar el stock en «${p.titulo}»${porNombre ? ` (${porNombre})` : ''}`, avisos };
@@ -777,10 +800,61 @@ function opcionReposicion(r: RenglonFamily, p: ProductoCarga | undefined, fila: 
   if (sinControl.length) return { ...base, accion: null, bloqueo: `En «${p.titulo}» el talle ${sinControl.join(', ')} no lleva control de stock: cargalo a mano.` };
   for (const l of lineas) if (l.actual === null) avisos.push(`Talle ${l.talle}: no está dado de alta en ${m.sucursal}; se da de alta con ${l.suma}.`);
   if (p.estado !== 'ACTIVE') avisos.push(`El producto está ${p.estado === 'DRAFT' ? 'en borrador' : 'archivado'} en Shopify: se le suma igual el stock.`);
-  if (fila?.cambiosPrecio.length) avisos.push(`${m.nombre} cambió el precio: el precio de Shopify NO se cambia (si querés, cambialo a mano).`);
+  const cambios: string[] = [];
+  const ajuste = ajusteMarketplace(r, p, m, avisos, cambios);
   const etiquetar = !!porNombre && !etiquetaEsDelCodigo(p.etiquetas, r.codigo);
   if (etiquetar) avisos.push(`Se le agrega la etiqueta ${r.codigo} para reconocerlo en las próximas entregas.`);
-  return { ...base, accion: { tipo: 'reposicion', productoId: p.id, titulo: p.titulo, lineas, etiquetar } };
+  return { ...base, ...(cambios.length ? { cambios } : {}), accion: { tipo: 'reposicion', productoId: p.id, titulo: p.titulo, lineas, etiquetar, ...(ajuste ? { ajuste } : {}) } };
+}
+
+const cent = (x: number) => Math.round(x * 100);
+/**
+ * Marketplaces (18-dic-2026, gax: «tiene que actualizarlo la app, no a mano… al ser marketplace tiene que cambiar el
+ * costo todo entero»): al sumar el stock, el costo del papel va a TODOS los talles del producto (sin promediar) y el
+ * precio de venta que da el papel (Family público, Ullua c/u × 2, Reef PVP, Servant lista) va a los talles que están
+ * más baratos. Nunca se baja un precio: se avisa. Un talle con stock en Martínez conserva su costo (está protegido).
+ * Devuelve null si no hay nada para cambiar. Los avisos dicen qué cambia.
+ */
+function ajusteMarketplace(r: RenglonFamily, p: ProductoCarga, m: Marketplace, avisos: string[], cambios: string[]): AjustePrecio | null {
+  const costoNuevo = m.costoEsperado?.(r) ?? null;
+  const sugerido = m.precioEsperado?.(r) ?? null;
+  const vs = p.variantes;
+  const precios = vs.map((v) => v.precio).filter((x): x is number => typeof x === 'number' && x > 0);
+  const unicos = [...new Set(precios.map(cent))];
+  const precioActual = unicos.length === 1 && precios.length === vs.length ? precios[0] : null;
+  const costos: AjustePrecio['costos'] = [], conservan: AjustePrecio['conservan'] = [];
+  if (costoNuevo !== null && costoNuevo > 0) {
+    for (const v of vs) {
+      // undefined = no se leyó (no se toca); null = no tiene costo cargado (se pone).
+      if (v.costo === undefined || (v.costo !== null && cent(v.costo) === cent(costoNuevo))) continue;
+      if ((v.martinez ?? 0) > 0) { conservan.push({ talle: v.talle, stock: v.martinez!, costo: v.costo ?? null, motivo: 'tiene stock en Martínez' }); continue; }
+      costos.push({ id: v.id, talle: v.talle, actual: v.costo ?? null });
+    }
+  }
+  // Un talle sin precio leído no se toca; precio 0 sí se sube.
+  const baratos = sugerido !== null && sugerido > 0 ? vs.filter((v) => typeof v.precio === 'number' && cent(v.precio) < cent(sugerido)) : [];
+  const caros = sugerido !== null && sugerido > 0 ? vs.filter((v) => typeof v.precio === 'number' && cent(v.precio) > cent(sugerido)) : [];
+  const nombre = m.nombre;
+  if (baratos.length) {
+    const antes = [...new Set(baratos.map((v) => (v.precio! > 0 ? fmt(v.precio!) : 'sin precio')))].join(' / ');
+    const todos = baratos.length === vs.length;
+    cambios.push(`Precio: ${nombre} da ${fmt(sugerido!)} y en Shopify está a ${antes}: se sube a ${fmt(sugerido!)}${todos ? ' en toda la curva' : ` en ${baratos.map((v) => v.talle).join(', ')}`}.`);
+  }
+  if (caros.length) {
+    const hoy = [...new Set(caros.map((v) => fmt(v.precio!)))].join(' / ');
+    avisos.push(`Precio: ${nombre} da ${fmt(sugerido!)} y en Shopify está a ${hoy}${caros.length === vs.length ? '' : ` (${caros.map((v) => v.talle).join(', ')})`}: no se baja.`);
+  }
+  if (costos.length) {
+    const antes = [...new Set(costos.map((c) => (c.actual === null ? 'sin costo' : fmt(c.actual))))].join(' / ');
+    cambios.push(`Costo: ${antes} → ${fmt(costoNuevo!)} en ${costos.length === vs.length ? 'todos los talles' : costos.map((c) => c.talle).join(', ')}.`);
+  }
+  if (conservan.length) avisos.push(`Talle ${conservan.map((c) => c.talle).join(', ')}: tiene stock en Martínez, así que su costo no se cambia (está protegido). Cambialo a mano si corresponde.`);
+  if (!baratos.length && !costos.length) return null;
+  return {
+    costoNuevo: costoNuevo ?? 0, precioActual, precios: [...new Set(precios)], margen: null, ok: true, basico: false,
+    sugerido: sugerido ?? 0, variantes: baratos.map((v) => ({ id: v.id, talle: v.talle })), costos, ponderados: [], conservan,
+    ...(baratos.length ? { precio: sugerido! } : {}), regla: 'auto',
+  };
 }
 
 /**
@@ -795,8 +869,10 @@ export interface Marketplace extends BuscadorShopify {
   /** Búsqueda de Shopify de todos sus productos, para encontrar por nombre los que no tienen el código (null = no se busca). */
   consultaNombre: string | null;
   alta: (r: RenglonFamily) => OpcionCarga;
-  /** El costo que tiene que tener en Shopify un artículo de la entrega (para avisar si es otro). */
+  /** El costo que tiene que tener en Shopify un artículo de la entrega: la carga lo pone en todos los talles. */
   costoEsperado?: (r: RenglonFamily) => number | null;
+  /** El precio de venta que da el papel: la carga sube a ese precio los talles más baratos (nunca baja). */
+  precioEsperado?: (r: RenglonFamily) => number | null;
   /** Ullua: sin talles en el papel, el talle sale de la variante cuyo SKU es el código (5126-A80M → talle M). */
   talleDelSku?: boolean;
   /** Servant: qué decir cuando el artículo no tiene talles y el producto tiene varios. */
@@ -805,6 +881,8 @@ export interface Marketplace extends BuscadorShopify {
 export const FAMILY: Marketplace = {
   id: 'family', nombre: 'Family', sucursal: SUCURSAL_FAMILY, consultaNombre: `vendor:${VENDOR_FAMILY}`,
   ...BUSCADOR_FAMILY, alta: opcionAlta,
+  costoEsperado: (r) => (r.precioMayor > 0 ? costoFamily(r.precioMayor) : null),
+  precioEsperado: (r) => (r.precioPublico > 0 ? Math.round(r.precioPublico) : null),
 };
 
 /**

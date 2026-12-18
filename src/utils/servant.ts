@@ -124,6 +124,7 @@ export const SERVANT: Marketplace = {
   esDelCodigo: (sku, etiquetas, codigo) => skuEsDeServant(sku, codigo) || etiquetaEsDeServant(etiquetas, codigo),
   alta: altaServant,
   costoEsperado: (r) => (r.precioMayor > 0 ? costoServant(r.precioMayor) : null),
+  precioEsperado: (r) => (r.precioMayor > 0 ? precioServant(r.precioMayor) : null),
   sinTalles: SIN_TALLES_SERVANT,
 };
 
