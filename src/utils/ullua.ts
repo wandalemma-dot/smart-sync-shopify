@@ -141,6 +141,51 @@ const fmtCurva = (c: TalleCurva[]) => `${textoCurva(c)} (${unidadesCurva(c)} u.)
 const casi = (a: number, b: number, tol = 1) => Math.abs(a - b) <= tol;
 
 // ---------------------------------------------------------------------------
+// UNIDADES SUELTAS: el talle pegado al código (18-dic-2026)
+// ---------------------------------------------------------------------------
+// Los remitos traen también unidades sueltas: el código de la curva sin la C y con el talle al final
+// (711110S, 5126-A80M, 5104-A80XL) o, en las ojotas, con el talle numérico (91008035 = 910080 + 35,
+// 91008038/39 = 910080 + 38/39). Se pasan a la curva (711110C, 5126-A80C, 910080C) con ese talle, así se
+// reconocen como el resto de los productos de Ullua y los talles del mismo artículo se juntan en un renglón.
+const TALLE_DESC: [RegExp, string][] = [
+  [/\b(EXTRA\s*L\w*|XXL|2XL)$/, 'XL'], [/\bXL$/, 'XL'], [/\b(LARG\w*|L)$/, 'L'], [/\b(MEDI\w*|M)$/, 'M'], [/\b(SMAL\w*|S)$/, 'S'],
+];
+/** El talle escrito al final de la descripción (SMALL, Medium, EXTRA LA…, 38/39); null si no trae. */
+function talleDeDescripcion(descripcion: string): string | null {
+  const d = norm(descripcion).replace(/[!.:;,]+$/, '').trim();
+  const num = /\b(\d{2})(?:\s*\/\s*(\d{2}))?$/.exec(d);
+  if (num) return num[2] ? `${num[1]}/${num[2]}` : num[1];
+  if (/\bEXTRA\s*L\w*$/.test(d)) return 'XL';
+  for (const [re, t] of TALLE_DESC) if (re.test(d)) return t;
+  return null;
+}
+const RE_SUELTA = /^(.*\d)(XXL|XL|XS|S|M|L)$/;
+/**
+ * Unidad suelta: el código de su curva y el talle. «711110S» → { curva: '711110C', talle: 'S' };
+ * «91008038/39» + «… NEGRA 38/39» → { curva: '910080C', talle: '38/39' }. Si la descripción dice otro talle, null.
+ */
+export function talleSueltoUllua(codigo: string, descripcion: string): { curva: string; talle: string } | null {
+  const c = String(codigo ?? '').toUpperCase().replace(/\s+/g, '');
+  if (!c || esCodigoCurva(c) || colorDeCodigoUllua(c)) return null;
+  const desc = talleDeDescripcion(descripcion);
+  const letras = RE_SUELTA.exec(c);
+  if (letras) {
+    if (desc && desc !== letras[2] && !(letras[2] === 'XXL' && desc === 'XL')) return null;
+    return { curva: `${letras[1]}C`, talle: letras[2] };
+  }
+  // Ojotas: el talle numérico de la descripción tiene que estar al final del código (91008038/39, 91008035).
+  if (!desc || !/^\d/.test(desc) || tipoUllua(descripcion)?.productType !== 'Ojotas') return null;
+  const t = desc.replace('/', '');
+  const n = c.replace('/', '');
+  if (!/^\d+$/.test(n) || !n.endsWith(t)) return null;
+  const base = n.slice(0, -t.length);
+  return base.length >= 4 ? { curva: `${base}C`, talle: desc } : null;
+}
+/** La descripción sin el talle del final: «TH BOARD SHORT SKATEMAG AMARILLO SMALL» → «… AMARILLO». */
+const sinTalleDesc = (descripcion: string) => String(descripcion ?? '')
+  .replace(/[!.:;,]+\s*$/, '').replace(/\s+(EXTRA\s*L\w*|SMAL\w*|MEDI\w*|LARG\w*|XXL|XL|S|M|L|\d{2}(\s*\/\s*\d{2})?)\s*$/i, '').trim();
+
+// ---------------------------------------------------------------------------
 // COLORES ESCRITOS A MANO
 // ---------------------------------------------------------------------------
 /** «Verde militar» → «VERDE-MILITAR»; «Azul (celeste» → «AZUL-CELESTE». */
@@ -242,23 +287,29 @@ export function entregaDeDocumentoUllua(doc: DocumentoUllua, hoy: string): { ent
   const avisos: string[] = [];
   const conIva = doc.tipo === 'remito';
   const porCodigo = new Map<string, RenglonFamily>();
+  const sueltas = new Map<string, string[]>();
   for (const r of doc.renglones) {
-    const codigo = String(r.codigo ?? '').toUpperCase().replace(/\s+/g, '');
-    if (!codigo) continue;
+    const codigoPapel = String(r.codigo ?? '').toUpperCase().replace(/\s+/g, '');
+    if (!codigoPapel) continue;
+    const suelta = r.grupos?.length ? null : talleSueltoUllua(codigoPapel, r.descripcion);
+    const codigo = suelta?.curva ?? codigoPapel;
+    if (suelta) sueltas.set(codigo, [...(sueltas.get(codigo) ?? []), codigoPapel]);
     const curvas = Number(r.cantidad) || 0;
     if (!(curvas > 0)) { dudas.push(`${codigo}: no tiene cantidad.`); continue; }
     if (!Number.isInteger(curvas)) dudas.push(`${codigo}: la cantidad ${curvas} no es entera.`);
     if (r.precio > 0 && r.total > 0 && !casi(r.precio * curvas, r.total)) dudas.push(`${codigo}: ${curvas} × ${fmt(r.precio)} no da el total del renglón (${fmt(r.total)}).`);
     const precioSinIva = conIva ? r.precio / IVA : r.precio;
-    const deCurva = esCodigoCurva(codigo);
+    const deCurva = !suelta && esCodigoCurva(codigo);
     const lc = deCurva ? leerCurva(r.descripcion) : { talles: [], como: 'desconocida' as const, leido: '' };
     const unidadesPorCurva = deCurva ? unidadesCurva(lc.talles) : 1;
     if (deCurva && lc.como === 'completada') dudas.push(`${codigo}: la curva está cortada en el papel (se lee «${lc.leido || 'CURVA'}…»): usé ${fmtCurva(lc.talles)}. Revisala.`);
     if (deCurva && lc.como === 'supuesta') dudas.push(`${codigo}: la descripción no trae la curva: usé la de siempre${esMujer(r.descripcion) ? ' de mujer' : ''}, ${fmtCurva(lc.talles)}. Revisala.`);
     if (deCurva && lc.como === 'desconocida') dudas.push(`${codigo}: no pude saber la curva (se lee «${lc.leido || '?'}»). Escribí los talles y el precio c/u sin IVA (la curva sin IVA sale ${fmt(cent(precioSinIva))}, dividila por las unidades) en «✏️ Ver o corregir».`);
-    const talles = deCurva ? lc.talles.map((t) => ({ talle: t.talle, cantidad: t.cantidad * Math.round(curvas) })) : [];
-    const cantidad = deCurva ? (talles.length ? talles.reduce((s, t) => s + t.cantidad, 0) : 0) : Math.round(curvas);
-    const precioMayor = precioSinIva > 0 && unidadesPorCurva > 0 ? cent(precioSinIva / unidadesPorCurva) : 0;
+    const talles = suelta ? [{ talle: suelta.talle, cantidad: Math.round(curvas) }]
+      : deCurva ? lc.talles.map((t) => ({ talle: t.talle, cantidad: t.cantidad * Math.round(curvas) })) : [];
+    const cantidad = suelta ? Math.round(curvas) : deCurva ? (talles.length ? talles.reduce((s, t) => s + t.cantidad, 0) : 0) : Math.round(curvas);
+    const precioMayor = suelta ? (precioSinIva > 0 ? cent(precioSinIva) : 0)
+      : precioSinIva > 0 && unidadesPorCurva > 0 ? cent(precioSinIva / unidadesPorCurva) : 0;
     if (!(precioSinIva > 0)) dudas.push(`${codigo}: sin precio.`);
     const colores = r.grupos?.length ? repartirColoresUllua(r, precioSinIva, dudas) : null;
     if (colores) {
@@ -268,18 +319,23 @@ export function entregaDeDocumentoUllua(doc: DocumentoUllua, hoy: string): { ent
       }
       continue;
     }
-    const renglon: RenglonFamily = { codigo, descripcion: sinCurva(r.descripcion), precioMayor, precioPublico: 0, cantidad, talles };
+    const renglon: RenglonFamily = { codigo, descripcion: suelta ? sinTalleDesc(r.descripcion) : sinCurva(r.descripcion), precioMayor, precioPublico: 0, cantidad, talles };
     const ya = porCodigo.get(codigo);
     if (ya) {
-      avisos.push(`${codigo} está dos veces en ${doc.tipo === 'remito' ? 'el remito' : 'la factura'}: se sumaron las cantidades.`);
+      if (ya.precioMayor > 0 && precioMayor > 0 && !casi(ya.precioMayor, precioMayor)) dudas.push(`${codigo}: los talles tienen precios c/u distintos (${fmt(ya.precioMayor)} y ${fmt(precioMayor)}): usé ${fmt(ya.precioMayor)}. Revisalo.`);
+      const repetido = talles.some((t) => ya.talles.some((y) => talleFamily(y.talle) === talleFamily(t.talle)));
+      if (!suelta || repetido) avisos.push(`${codigo} está dos veces en ${doc.tipo === 'remito' ? 'el remito' : 'la factura'}: se sumaron las cantidades.`);
       for (const t of talles) {
-        const x = ya.talles.find((y) => y.talle === t.talle);
+        const x = ya.talles.find((y) => talleFamily(y.talle) === talleFamily(t.talle));
         if (x) x.cantidad += t.cantidad; else ya.talles.push({ ...t });
       }
       ya.cantidad += cantidad;
       continue;
     }
     porCodigo.set(codigo, renglon);
+  }
+  for (const [codigo, papel] of sueltas) {
+    avisos.push(`${[...new Set(papel)].join(', ')}: ${papel.length > 1 ? 'son talles sueltos' : 'es un talle suelto'} de ${codigo} (el talle va pegado al código): se carga${papel.length > 1 ? 'n' : ''} en ese artículo.`);
   }
   const suma = doc.renglones.reduce((s, r) => s + (Number(r.total) || 0), 0);
   if (doc.tipo === 'factura') {

@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   altaUllua, baseUllua, busquedaUllua, costoUllua, entregaDeDocumentoUllua, esCodigoCurva, etiquetaEsDeUllua, leerCurva,
-  precioUllua, sinCurva, skuEsDeUllua, skuUllua, tituloUllua, ULLUA, type DocumentoUllua,
+  precioUllua, sinCurva, talleSueltoUllua, skuEsDeUllua, skuUllua, tituloUllua, ULLUA, type DocumentoUllua,
 } from '../ullua';
 import { planCargaFamily, type EstadoCarga, type ProductoCarga } from '../cargaFamily';
 import { accionesElegidas } from './fotosPrueba';
@@ -172,8 +172,11 @@ describe('Ullua: unidad suelta con el talle en el código (18-dic-2026)', () => 
     variantes: ['S', 'M', 'L', 'XL'].map((t, i) => ({ id: `v${i}`, talle: t, sku: sku(t), inventoryItemId: `inv${i}`, seguimiento: true, disponible: 1 })),
   });
   const planDe = (p: ProductoCarga) => {
-    const { entrega } = entregaDeDocumentoUllua(doc({ renglones: [{ codigo: '5126-A80M', descripcion: 'TH T-SHIRT WOMEN GODZILLA NEGRO Medium', cantidad: 2, precio: 26015, total: 52030 }] }), '2026-12-18');
-    const e: EntregaFamily = { ...entrega, id: 'U9', shopify: { fecha: 'x', codigos: { '5126-A80M': [] } } };
+    // Escrito a mano sin talles (desde la foto, el talle ya sale del código: ver el bloque siguiente).
+    const e: EntregaFamily = {
+      id: 'U9', nombre: 'Remito 7727', fecha: '2026-12-15', origen: 'manual', dudas: [], shopify: { fecha: 'x', codigos: { '5126-A80M': [] } },
+      renglones: [{ codigo: '5126-A80M', descripcion: 'TH T-SHIRT WOMEN GODZILLA NEGRO', precioMayor: 21500, precioPublico: 0, cantidad: 2, talles: [] }],
+    } as EntregaFamily;
     const r = controlarEntregaFamily(e, null, [e], { nombre: 'Ullua', sinRemito: true, costoEsperado: ULLUA.costoEsperado });
     return planCargaFamily(r, { locationId: LOC, posId: null, porCodigo: { '5126-A80M': ['P1'] }, familia: [], productos: { P1: p } }, {}, ULLUA);
   };
@@ -187,6 +190,41 @@ describe('Ullua: unidad suelta con el talle en el código (18-dic-2026)', () => 
   it('si ninguna variante tiene ese SKU (o hay dos), no adivina', () => {
     expect(planDe(remera((t) => `OTRO${t}`)).items[0].estado).toBe('bloqueado');
     expect(planDe(remera(() => '5126A80M')).items[0].estado).toBe('bloqueado');
+  });
+});
+
+describe('Ullua: talles sueltos pegados al código (remitos 7727 y 7733, 18-dic-2026)', () => {
+  it('reconoce el talle de letras y el de las ojotas', () => {
+    expect(talleSueltoUllua('711110S', 'TH BOARD SHORT SKATEMAG AMARILLO SMALL')).toEqual({ curva: '711110C', talle: 'S' });
+    expect(talleSueltoUllua('711110XL', 'TH BOARD SHORT SKATEMAG AMARILLO EXTRA LA')).toEqual({ curva: '711110C', talle: 'XL' });
+    expect(talleSueltoUllua('5108-A23M', 'TH T-SHIRT WOMAN PURPLE FLAME MELANGE OSC')).toEqual({ curva: '5108-A23C', talle: 'M' });
+    expect(talleSueltoUllua('5106235S', 'TH T-SHIRT MEN THRASHER MAG ROSA/AMARILLO !')).toEqual({ curva: '5106235C', talle: 'S' });
+    expect(talleSueltoUllua('91008038/39', 'TH SLIDERS MAGAZINE NEGRA 38/39')).toEqual({ curva: '910080C', talle: '38/39' });
+    expect(talleSueltoUllua('91008035', 'TH SLIDERS MAGAZINE NEGRA 35')).toEqual({ curva: '910080C', talle: '35' });
+    // No adivina: la descripción dice otro talle, curvas, códigos sin talle, números que no son ojotas.
+    expect(talleSueltoUllua('711110S', 'TH BOARD SHORT SKATEMAG AMARILLO LARGE')).toBeNull();
+    expect(talleSueltoUllua('564180C', 'TH T-SHIRT MEN GATO NEGRO CURVA S1 M2 L3 XL2')).toBeNull();
+    expect(talleSueltoUllua('7654', 'DTS MUSCULOSA LISA')).toBeNull();
+    expect(talleSueltoUllua('25145135', 'TH MEDIAS LOGO 35')).toBeNull();
+  });
+  it('junta los talles del mismo artículo en la curva, con el precio c/u', () => {
+    const { entrega, avisos } = entregaDeDocumentoUllua(doc({ renglones: [
+      { codigo: '711110S', descripcion: 'TH BOARD SHORT SKATEMAG AMARILLO SMALL', cantidad: 3, precio: 18150, total: 54450 },
+      { codigo: '711110L', descripcion: 'TH BOARD SHORT SKATEMAG AMARILLO LARGE', cantidad: 6, precio: 18150, total: 108900 },
+      { codigo: '564180S', descripcion: 'THRASHER T-SHIRT MEN GATO : NEGRO SMALL', cantidad: 1, precio: 27225, total: 27225 },
+      { codigo: '564180C', descripcion: 'TH T-SHIRT MEN GATO NEGRO CURVA S1 M2 L3 XL2', cantidad: 1, precio: 217800, total: 217800 },
+      { codigo: '91008038/39', descripcion: 'TH SLIDERS MAGAZINE NEGRA 38/39', cantidad: 5, precio: 18150, total: 90750 },
+    ], total: 499125 }), '2026-12-18');
+    const por = Object.fromEntries(entrega.renglones.map((r) => [r.codigo, r]));
+    expect(Object.keys(por)).toEqual(['711110C', '564180C', '910080C']);
+    expect(por['711110C']).toMatchObject({ descripcion: 'TH BOARD SHORT SKATEMAG AMARILLO', cantidad: 9, precioMayor: 15000, talles: [{ talle: 'S', cantidad: 3 }, { talle: 'L', cantidad: 6 }] });
+    expect(por['564180C']).toMatchObject({ cantidad: 9, precioMayor: 22500, talles: [{ talle: 'S', cantidad: 2 }, { talle: 'M', cantidad: 2 }, { talle: 'L', cantidad: 3 }, { talle: 'XL', cantidad: 2 }] });
+    expect(por['910080C']).toMatchObject({ cantidad: 5, talles: [{ talle: '38/39', cantidad: 5 }] });
+    expect(entrega.dudas).toEqual([]);
+    expect(avisos.join('\n')).toMatch(/711110S, 711110L: son talles sueltos de 711110C/);
+    // En Shopify: la ojota «910080C.NE.BL.38.39» es de 910080C y el talle «38 / 39» es el mismo.
+    expect(skuEsDeUllua('910080C.NE.BL.38.39', '910080C')).toBe(true);
+    expect(skuEsDeUllua("5126'a80m", '5126-A80C')).toBe(true);
   });
 });
 
