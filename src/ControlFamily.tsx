@@ -31,7 +31,7 @@ import { PanelCarga } from './PanelCarga';
 import type { Remito } from './utils/controlFacturas';
 import { fmt } from './utils/controlFacturas';
 import {
-  consultarShopifyFamily, controlarEntregaFamily, entregaDeRemitoFamily, leerEntregaFamily, leerTextoEntregaFamily, resumenFamily, textoEntregaFamily,
+  consultarShopifyFamily, controlarEntregaFamily, entregaDeRemitoFamily, leerEntregaFamilyPdf, leerEntregaFamily, leerTextoEntregaFamily, resumenFamily, textoEntregaFamily,
   type EntregaFamily, type FilaFamily, type OpcionesControl, type RenglonFamily, type ResultadoFamily,
 } from './utils/controlFamily';
 import {
@@ -40,7 +40,7 @@ import {
   avisoLiberar,
 } from './utils/cargaFamily';
 import { ResultadosCarga } from './ResultadosCarga';
-import { leerTextoRemito, textoRemito } from './utils/lectoresFacturas';
+import { leerTextoRemito, textoRemito, type ItemPdf } from './utils/lectoresFacturas';
 import { actualizarPreciosManualmente, shopifyGraphQL } from './utils/shopify';
 import { precioYCostoAntes } from './utils/cargaId';
 import {
@@ -81,6 +81,7 @@ const SEMAFORO = {
 const AMARILLO = '#fbbf24', VERDE = '#34d399';
 const tdN: React.CSSProperties = { ...td, whiteSpace: 'nowrap' };
 const esExcel = (f: File) => /\.(xlsx|xls)$/i.test(f.name);
+const esPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 const firma = (rs: RenglonFamily[]) => rs.map((r) => `${r.codigo}:${r.cantidad}`).sort().join('|');
 type Leida = { fecha: string; renglones: RenglonFamily[]; dudas?: string[]; origen: 'excel' | 'foto' | 'manual'; nombre: string; avisos: string[]; documento?: EntregaFamily['documento']; soloRemito?: boolean };
 
@@ -124,8 +125,16 @@ async function leerExcelListaReef(f: File): Promise<{ lista: ListaReef; avisos: 
   return leerListaReef(hojas, f.name.replace(/\.[^.]+$/, ''));
 }
 
-/** Lee la planilla de entrega: Excel (por encabezados) o fotos (con IA). */
-async function leerPlanilla(files: File[]): Promise<Leida> {
+/**
+ * Lee la planilla de entrega: Excel (por encabezados), PDF hecho desde Excel (su texto, sin IA; 19-dic-2026) o fotos
+ * (con IA). Un PDF escaneado (sin el encabezado como texto) se pasa a fotos.
+ */
+async function leerPlanilla(files: File[], itemsPdf?: (f: File) => Promise<ItemPdf[][]>, aFotos?: (f: File[]) => Promise<File[]>): Promise<Leida> {
+  const pdf = files.find(esPdf);
+  if (pdf && itemsPdf && !files.some(esExcel)) {
+    const l = leerEntregaFamilyPdf(await itemsPdf(pdf), pdf.name.replace(/\.[^.]+$/, ''), hoy());
+    if (l) return { ...l.entrega, origen: 'excel', avisos: files.length > 1 ? [...l.avisos, `Usé el texto de ${pdf.name}; los demás archivos quedan para Trello.`] : l.avisos };
+  }
   const excel = files.find(esExcel);
   if (excel) {
     const wb = XLSX.read(await excel.arrayBuffer());
@@ -134,11 +143,13 @@ async function leerPlanilla(files: File[]): Promise<Leida> {
     const { entrega, avisos } = leerEntregaFamily(filas, excel.name.replace(/\.[^.]+$/, ''), hoy());
     return { ...entrega, origen: 'excel', avisos };
   }
-  const d = await leerFotos<{ fecha: string; renglones: RenglonFamily[]; dudas: string[] }>(files, 'entrega');
+  const d = await leerFotos<{ fecha: string; renglones: RenglonFamily[]; dudas: string[] }>(aFotos ? await aFotos(files) : files, 'entrega');
   return { fecha: d.fecha || hoy(), renglones: d.renglones, dudas: d.dudas, origen: 'foto', nombre: 'Planilla (foto)', avisos: d.fecha ? [] : ['La foto no trae la fecha: se usó la de hoy (se puede corregir).'] };
 }
 
-export default function ControlFamily({ prov = 'family', aFotos }: { prov?: ProvMarket; aFotos?: (f: File[]) => Promise<File[]> } = {}) {
+export default function ControlFamily({ prov = 'family', aFotos, itemsPdf }: { prov?: ProvMarket; aFotos?: (f: File[]) => Promise<File[]>; itemsPdf?: (f: File) => Promise<ItemPdf[][]> } = {}) {
+  /** El remito en PDF (19-dic-2026, gax: «estos los tengo así digitales») se pasa a fotos y se lee igual que la foto. */
+  const comoFotos = (f: File[]) => (aFotos && f.some(esPdf) ? aFotos(f) : Promise.resolve(f));
   // Reef: la lista de precios guardada (de ahí salen el tipo de producto de las altas y el costo esperado).
   const [lista, setLista] = useState<ListaReef | null>(null);
   const cfg = useMemo<Config>(() => {
@@ -222,7 +233,7 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
   async function remitoDeFotos(id: string, files: File[]): Promise<string> {
     setOcupado('Leyendo la foto del remito… (puede tardar un minuto)');
     try {
-      const remito = await leerFotos<Remito>(files, 'remito');
+      const remito = await leerFotos<Remito>(await comoFotos(files), 'remito');
       await api({ accion: 'guardarRemito', facturaId: id, remito });
       return `Remito ${remito.numero || ''} leído de la foto: ${remito.renglones.length} artículos, ${remito.renglones.reduce((s, r) => s + r.cantidad, 0)} unidades.${remito.dudas?.length ? ' Revisá las dudas que marqué.' : ''}`;
     } catch (e) {
@@ -263,7 +274,7 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
   async function controlarSoloRemito() {
     setOcupado('Leyendo la foto del remito… (puede tardar un minuto)');
     let remito: Remito;
-    try { remito = await leerFotos<Remito>(fotosRemito, 'remito'); }
+    try { remito = await leerFotos<Remito>(await comoFotos(fotosRemito), 'remito'); }
     catch (e) { setAvisos([`No pude leer la foto del remito: ${mensaje(e)} Podés escribir la planilla a mano.`]); setOcupado(''); return; }
     setOcupado('');
     if (!remito.renglones.length) { setAvisos(['No encontré artículos en la foto del remito. Probá con otra foto o escribí la planilla a mano.']); return; }
@@ -289,8 +300,8 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
       setPlanilla([]);
       return;
     }
-    setOcupado(planilla.some(esExcel) ? 'Leyendo la planilla…' : 'Leyendo la foto de la planilla… (puede tardar un minuto)');
-    try { leida = await leerPlanilla(planilla); }
+    setOcupado(planilla.some(esExcel) || planilla.some(esPdf) ? 'Leyendo la planilla…' : 'Leyendo la foto de la planilla… (puede tardar un minuto)');
+    try { leida = await leerPlanilla(planilla, itemsPdf, aFotos); }
     catch (e) { setAvisos([`No pude leer la planilla de entrega: ${mensaje(e)}${planilla.some(esExcel) ? '' : ' Podés escribirla a mano.'}`]); setOcupado(''); return; }
     setOcupado('');
     try { await guardarNueva(leida, fotosRemito, planilla); } catch (e) { setAvisos([mensaje(e)]); return; }
@@ -512,11 +523,11 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
           {cfg.unPapel
             ? <Archivo etiqueta={cfg.reef ? '🧾 Remito (Excel, foto o PDF)' : cfg.prov === 'servant' ? '🧾 Remito (foto o PDF)' : '🧾 Remito o factura (foto o PDF)'} accept={cfg.reef ? '.xlsx,.xls,image/*,.pdf' : 'image/*,.pdf'} multiple disabled={!!ocupado} onArchivos={(f) => { setPlanilla(f); setAMano(null); }} />
-            : <Archivo etiqueta="1 · 📄 Planilla de entrega (Excel o foto)" accept=".xlsx,.xls,image/*" multiple disabled={!!ocupado} onArchivos={(f) => { setPlanilla(f); setAMano(null); }} />}
-          <span style={{ fontSize: '0.82rem', opacity: planilla.length ? 1 : 0.5 }}>{planilla.length ? `✔ ${planilla.length === 1 ? planilla[0].name : `${planilla.length} ${planilla.some(esExcel) ? 'archivos' : 'fotos'}`}` : 'sin elegir'}</span>
+            : <Archivo etiqueta="1 · 📄 Planilla de entrega (Excel, PDF o foto)" accept=".xlsx,.xls,.pdf,image/*" multiple disabled={!!ocupado} onArchivos={(f) => { setPlanilla(f); setAMano(null); }} />}
+          <span style={{ fontSize: '0.82rem', opacity: planilla.length ? 1 : 0.5 }}>{planilla.length ? `✔ ${planilla.length === 1 ? planilla[0].name : `${planilla.length} ${planilla.some(esExcel) || planilla.some(esPdf) ? 'archivos' : 'fotos'}`}` : 'sin elegir'}</span>
           {!cfg.unPapel && <>
-            <Archivo etiqueta="2 · 📷 Foto del remito" accept="image/*" multiple disabled={!!ocupado} onArchivos={(f) => setFotosRemito(f)} />
-            <span style={{ fontSize: '0.82rem', opacity: fotosRemito.length ? 1 : 0.5 }}>{fotosRemito.length ? `✔ ${fotosRemito.length} foto(s)` : 'sin elegir'}</span>
+            <Archivo etiqueta="2 · 📷 Remito (foto o PDF)" accept="image/*,.pdf" multiple disabled={!!ocupado} onArchivos={(f) => setFotosRemito(f)} />
+            <span style={{ fontSize: '0.82rem', opacity: fotosRemito.length ? 1 : 0.5 }}>{fotosRemito.length ? `✔ ${fotosRemito.length === 1 ? fotosRemito[0].name : `${fotosRemito.length} archivos`}` : 'sin elegir'}</span>
           </>}
           <button style={{ ...botonPrincipal, opacity: puedeControlar ? 1 : 0.5, cursor: puedeControlar ? 'pointer' : 'not-allowed' }}
             disabled={!puedeControlar} onClick={controlar}>{!cfg.unPapel && !planilla.length && fotosRemito.length ? 'Controlar (solo remito)' : 'Controlar'}</button>
@@ -530,7 +541,7 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
             ? <>Subí el remito de New Arrecife: el Excel (remito digital, lo más seguro) o, si no lo tenés, la foto o el PDF. No trae precios: el PMV, el PVP y la curva salen de la lista de precios. Los talles salen de la curva × la cantidad de curvas que llegaron; los de EE.UU. (parte del calzado y las ojotas) se escriben a mano. Costo = PMV − 15% (contrato); los nuevos se crean con el PVP de la lista (se puede cambiar). Con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. En lo que ya existe pongo el costo nuevo en todos los talles y subo el precio si está más barato (nunca lo bajo).</>
             : cfg.unPapel
             ? <>Subí la foto del remito (los precios traen IVA: los divido por 1,21) o de la factura (sin IVA). El precio de cada renglón es el de la curva: lo divido por las unidades de la curva (S1 M2 L3 XL2 = 8; mujer S2 M2 L2 XL2). Costo = precio c/u sin IVA − 15%; los nuevos se crean con el precio c/u × 2 (se puede cambiar). Te digo cuáles son nuevos y cuáles reposición, y con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. En lo que ya existe pongo el costo nuevo en todos los talles y subo el precio si está más barato (nunca lo bajo).</>
-            : <>Family no factura: controlo la planilla contra el remito (si no tenés la planilla, subí solo la foto del remito: sumo el stock de lo que ya existe sin tocar precio ni costo, y los nuevos piden nombre y precios), te digo qué artículos son nuevos y cuáles reposición (los busco en Shopify) y te aviso si cambió algún precio. Con «⬆️ Cargar en Shopify» creo los nuevos y sumo la reposición en {sucursal}, siempre con tu confirmación. En lo que ya existe pongo el costo nuevo en todos los talles y subo el precio si está más barato (nunca lo bajo).</>}
+            : <>Family no factura: controlo la planilla contra el remito (la planilla puede ser Excel, PDF o foto, y el remito foto o PDF; el PDF de la planilla lo leo exacto, sin IA; si no tenés la planilla, subí solo la foto del remito: sumo el stock de lo que ya existe sin tocar precio ni costo, y los nuevos piden nombre y precios), te digo qué artículos son nuevos y cuáles reposición (los busco en Shopify) y te aviso si cambió algún precio. Con «⬆️ Cargar en Shopify» creo los nuevos y sumo la reposición en {sucursal}, siempre con tu confirmación. En lo que ya existe pongo el costo nuevo en todos los talles y subo el precio si está más barato (nunca lo bajo).</>}
         </p>
       </div>
 
@@ -710,7 +721,7 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, cerrada, cerradaAMano
             {null}
           </Parte>
           : <Parte ok={!!r.remito} titulo="Remito" detalle={r.remito ? `${r.remito.numero || ''} · ${unidadesRemito} u.${r.remito.origen === 'foto' ? ' (de la foto)' : ''}` : 'falta'}>
-            {!r.remito && <Archivo etiqueta="📷 Subir foto" accept="image/*" multiple disabled={ocupado} estilo={botonChico} onArchivos={onFotos} />}
+            {!r.remito && <Archivo etiqueta="📷 Subir foto o PDF" accept="image/*,.pdf" multiple disabled={ocupado} estilo={botonChico} onArchivos={onFotos} />}
             <button style={botonChico} onClick={() => abrir('remito')}>{r.remito ? '✏️ Ver o corregir' : '✏️ Escribirlo'}</button>
           </Parte>}
         <Parte ok={enShopify.completa || cerradaAMano} titulo="Shopify" detalle={`${cargados ? `${cargados} de ${enShopify.total} cargados` : 'sin cargar'}${cerradaAMano && !enShopify.completa ? ' · cerrada a mano' : ''}`}>
@@ -752,7 +763,7 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, cerrada, cerradaAMano
       {editando === 'remito' && <EditorTexto texto={texto} onTexto={setTexto} onGuardar={guardarRemito} onCancelar={() => setEditando(null)}
         ayuda={AYUDA_REMITO} etiqueta="💾 Guardar remito" errores={errores} dudas={r.remito?.dudas ?? []}
         extra={r.remito && <>
-          <Archivo etiqueta="📷 Volver a leer de la foto" accept="image/*" multiple disabled={ocupado} estilo={botonChico} onArchivos={(x) => { setEditando(null); onFotos(x); }} />
+          <Archivo etiqueta="📷 Volver a leer de la foto" accept="image/*,.pdf" multiple disabled={ocupado} estilo={botonChico} onArchivos={(x) => { setEditando(null); onFotos(x); }} />
           {!Object.keys(cargas).length && <button style={{ ...botonChico, color: '#f87171' }} onClick={onBorrarRemito}>Borrar remito</button>}
         </>} />}
       {editando === 'planilla' && <EditorTexto texto={texto} onTexto={setTexto} onGuardar={guardarPlanilla} onCancelar={() => setEditando(null)}

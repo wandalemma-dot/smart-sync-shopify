@@ -289,7 +289,7 @@ function talleDeDescripcion(desc: string, sku: string, codigo: string): string {
 // ---------------------------------------------------------------------------
 // FACTURA (PDF)
 // ---------------------------------------------------------------------------
-export interface ItemPdf { str: string; transform: number[] }
+export interface ItemPdf { str: string; transform: number[]; width?: number }
 interface Celda { x: number; s: string }
 type Fila = Celda[];
 
@@ -306,6 +306,49 @@ export function filasPdf(items: ItemPdf[]): Fila[] {
     else filas.push({ y: it.y, celdas: [{ x: it.x, s: it.s }] });
   }
   return filas.map((f) => f.celdas.sort((a, b) => a.x - b.x));
+}
+
+/**
+ * Tabla de un PDF hecho desde Excel (19-dic-2026, planilla de entrega de Family en PDF): cada renglón pasa a una fila
+ * con una celda por columna del encabezado. Cada texto va a la columna cuyo título le queda más cerca (centro contra
+ * centro; Excel centra los títulos y las cantidades). `esEncabezado` reconoce el renglón de títulos; lo de arriba del
+ * primero va tal cual (ahí suele estar la fecha). null si ninguna página tiene el encabezado (PDF escaneado u otro).
+ */
+export function tablaPdf(paginas: ItemPdf[][], esEncabezado: (textos: string[]) => boolean): string[][] | null {
+  const out: string[][] = [];
+  let centros: number[] | null = null;
+  for (const items of paginas) {
+    const xs = items
+      .filter((i) => i.str && i.str.trim())
+      .map((i) => {
+        const s = i.str.replace(/\s+/g, ' ').trim();
+        return { y: i.transform[5], c: i.transform[4] + (i.width ?? s.length * 5) / 2, s };
+      })
+      .sort((a, b) => b.y - a.y || a.c - b.c);
+    const filas: { y: number; celdas: { c: number; s: string }[] }[] = [];
+    for (const it of xs) {
+      const ultima = filas[filas.length - 1];
+      if (ultima && Math.abs(ultima.y - it.y) <= 2) ultima.celdas.push(it);
+      else filas.push({ y: it.y, celdas: [it] });
+    }
+    const h = filas.findIndex((f) => esEncabezado(f.celdas.map((c) => c.s)));
+    if (h >= 0) {
+      if (!centros) out.push(...filas.slice(0, h).map((f) => f.celdas.map((c) => c.s)));
+      centros = filas[h].celdas.map((c) => c.c);
+      out.push(filas[h].celdas.map((c) => c.s));
+    }
+    if (!centros) continue;
+    for (const f of filas.slice(h + 1)) {
+      const fila: string[] = centros.map(() => '');
+      for (const { c, s } of f.celdas) {
+        let j = 0;
+        centros.forEach((x, k) => { if (Math.abs(x - c) < Math.abs(centros![j] - c)) j = k; });
+        fila[j] = fila[j] ? `${fila[j]} ${s}` : s;
+      }
+      out.push(fila);
+    }
+  }
+  return centros ? out : null;
 }
 
 const RE_NUM = /^-?[\d.,]+$/;
