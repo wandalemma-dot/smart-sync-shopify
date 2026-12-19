@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-  agruparShopify, consultarShopifyFamily, controlarEntregaFamily, fechaFamily, leerEntregaFamily, leerTextoEntregaFamily, resumenFamily,
+  agruparShopify, consultarShopifyFamily, controlarEntregaFamily, fechaFamily, leerEntregaFamily, leerEntregaFamilyPdf, leerTextoEntregaFamily, resumenFamily,
   skuEsDelCodigo, talleFamily, textoEntregaFamily, type EntregaFamily, type ProductoFamily,
 } from '../controlFamily';
 import type { Remito } from '../controlFacturas';
@@ -150,5 +150,37 @@ describe('Family: control de la entrega', () => {
     const r = controlarEntregaFamily(entrega('E1', '2026-10-30', { shopify: { fecha: 'x', error: 'sin conexión', codigos: {} } }), REMITO, []);
     expect(r.filas.every((f) => f.tipo === 'sin-consultar')).toBe(true);
     expect(r.semaforo).toBe('observaciones');
+  });
+});
+
+describe('planilla de Family en PDF (19-dic-2026, gax: «estos los tengo así digitales»)', () => {
+  // Textos como los da pdf.js de un PDF exportado desde Excel: títulos y cantidades centrados en su columna.
+  const it_ = (str: string, x: number, y: number, width = str.length * 5) => ({ str, transform: [1, 0, 0, 1, x, y], width });
+  const pagina = [
+    it_('ENTREGA MERCADERIA', 50, 470), it_('FAMILYARG', 190, 470), it_('18-DIC-26', 330, 470, 40),
+    it_('CODIGO', 60, 454, 30), it_('ARTICULO', 120, 454, 40), it_('COLOR', 340, 454, 26), it_('PRECIOXMAYOR', 400, 454, 60),
+    it_('PRECIO PUBLICO', 480, 454, 56), it_('S', 584, 454, 4), it_('M', 608, 454, 7), it_('L', 637, 454, 4), it_('XL', 661, 454, 8), it_('TOTAL', 710, 454, 22),
+    // ABC01: M 1 y XL 2 (las celdas vacías no vienen en el PDF).
+    it_('ABC01', 62, 439, 30), it_('REMERA', 125, 439, 30), it_('NEGRO', 342, 439, 24), it_('$10,000.00', 412, 439, 36), it_('$20,000.00', 488, 439, 36),
+    it_('1', 609, 439, 4.6), it_('2', 663, 439, 4.6), it_('3', 719, 439, 4.6),
+    // ABC02: sin talles, solo TOTAL.
+    it_('ABC02', 62, 424, 30), it_('MEDIAS', 125, 424, 30), it_('NE/BO', 342, 424, 24), it_('$5,000.00', 412, 424, 36), it_('$10,000.00', 488, 424, 36),
+    it_('4', 719, 424, 4.6),
+    it_('7', 719, 400, 4.6),
+  ];
+
+  it('arma la misma entrega que el Excel, cada cantidad en su talle', () => {
+    const r = leerEntregaFamilyPdf([pagina], 'planilla', '2026-12-19')!;
+    expect(r.entrega.fecha).toBe('2026-12-18');
+    expect(r.entrega.renglones.map((x) => [x.codigo, x.descripcion, x.precioMayor, x.precioPublico, x.talles.map((t) => `${t.talle}/${t.cantidad}`).join(' '), x.cantidad])).toEqual([
+      ['ABC01', 'REMERA NEGRO', 10000, 20000, 'M/1 XL/2', 3],
+      ['ABC02', 'MEDIAS NE/BO', 5000, 10000, '', 4],
+    ]);
+    expect(r.avisos).toEqual([]);
+  });
+
+  it('un PDF sin el encabezado como texto (escaneado) devuelve null, para leerlo como foto', () => {
+    expect(leerEntregaFamilyPdf([[]], 'planilla', '2026-12-19')).toBeNull();
+    expect(leerEntregaFamilyPdf([pagina.slice(0, 3)], 'planilla', '2026-12-19')).toBeNull();
   });
 });

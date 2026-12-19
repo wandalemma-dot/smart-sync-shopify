@@ -14,7 +14,7 @@
 // (con confirmación) está en cargaFamily.ts.
 // ============================================================================
 import { fmt, type Remito, type TalleCantidad } from './controlFacturas';
-import { numero } from './lectoresFacturas';
+import { numero, tablaPdf, type ItemPdf } from './lectoresFacturas';
 
 export interface RenglonFamily {
   codigo: string;
@@ -166,6 +166,16 @@ export function leerEntregaFamily(filas: unknown[][], nombre: string, fechaPorDe
   if (!porCodigo.size) throw new Error('La planilla de Family no tiene artículos con cantidades.');
   if (!fecha) avisos.push('La planilla no trae la fecha: se usó la de hoy (se puede corregir).');
   return { entrega: { nombre, fecha: fecha || fechaPorDefecto, origen: 'excel', renglones: [...porCodigo.values()] }, avisos };
+}
+
+/**
+ * Planilla de entrega en PDF hecho desde Excel (19-dic-2026, gax: «estos los tengo así digitales»): se lee el texto
+ * del PDF (sin IA ni costo) y se arma la misma tabla que el Excel. null si el PDF no trae el encabezado como texto
+ * (escaneado): entonces se lee como foto.
+ */
+export function leerEntregaFamilyPdf(paginas: ItemPdf[][], nombre: string, fechaPorDefecto: string): { entrega: Omit<EntregaFamily, 'id'>; avisos: string[] } | null {
+  const tabla = tablaPdf(paginas, (t) => t.some((c) => norm(c) === 'CODIGO') && t.some((c) => /PUBLICO/.test(norm(c))));
+  return tabla ? leerEntregaFamily(tabla, nombre, fechaPorDefecto) : null;
 }
 
 // ---------------------------------------------------------------------------

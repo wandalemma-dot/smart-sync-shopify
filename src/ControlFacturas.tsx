@@ -1466,7 +1466,7 @@ export default function ControlFacturas() {
     <div className="glass-panel" style={{ padding: '1.5rem', marginTop: '0.5rem' }}>
       {cabecera}{registro}
       {/* Ullua (19-nov-2026): marketplace como Family; el remito o la factura en PDF se pasan a fotos. */}
-      <div style={{ display: verRegistro ? 'none' : undefined }}><ControlFamily key={prov} prov={prov} aFotos={comoFotos} /></div>
+      <div style={{ display: verRegistro ? 'none' : undefined }}><ControlFamily key={prov} prov={prov} aFotos={comoFotos} itemsPdf={itemsPdf} /></div>
     </div>
   );
 
