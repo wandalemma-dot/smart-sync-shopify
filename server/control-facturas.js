@@ -191,6 +191,7 @@ export function limpiarEntrega(e) {
     dudas: lista(e?.dudas || [], 50).map((d) => txt(d, 300)),
     shopify: limpiarConsulta(e?.shopify),
     ...(e?.documento && typeof e.documento === 'object' ? { documento: limpiarDocumento(e.documento) } : {}),
+    ...(e?.soloRemito === true ? { soloRemito: true } : {}),
     ...conIngreso(e),
     actualizado: new Date().toISOString(),
   };

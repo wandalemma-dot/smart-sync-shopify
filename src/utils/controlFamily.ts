@@ -45,6 +45,12 @@ export interface EntregaFamily {
   /** Cuándo se subió por primera vez (ISO, lo pone el servidor) y el día que entró la mercadería, escrito a mano. */
   subida?: string;
   ingreso?: string;
+  /**
+   * Family sin planilla (19-dic-2026, gax: «que si cargás solamente los remitos, que igual te deje cargar»): la
+   * entrega se armó con el remito solo. No trae nombre ni precios: la reposición suma stock y deja precio y costo
+   * como están; los nuevos se cargan después de escribir nombre y precios en «✏️ Ver o corregir».
+   */
+  soloRemito?: boolean;
 }
 /** Cómo reconoce un marketplace sus productos en Shopify (Family por defecto; Ullua en ullua.ts). */
 export interface BuscadorShopify {
@@ -421,6 +427,10 @@ export function controlarEntregaFamily(e: EntregaFamily, remito: Remito | null |
   else if (!consulta) amarillos.push('⚠️ Falta consultar Shopify para saber cuáles son nuevos.');
   const nuevos = filas.filter((f) => f.tipo === 'nuevo');
   const repos = filas.filter((f) => f.tipo === 'reposicion');
+  if (e.soloRemito) {
+    const sinPrecio = filas.filter((f) => !(f.precioPublico > 0) || !(f.precioMayor > 0));
+    info.unshift(`📄 Sin planilla de entrega (se cargó solo el remito): en la reposición se suma el stock y el precio y el costo de Shopify quedan como están.${sinPrecio.some((f) => f.tipo === 'nuevo') ? ' Los nuevos necesitan nombre, precio público y por mayor: escribilos en «✏️ Ver o corregir» de la planilla, o subí la planilla.' : ''}`);
+  }
   if (nuevos.length) info.push(`🆕 ${nuevos.length} artículo(s) nuevo(s), hay que darlos de alta: ${nuevos.map((f) => f.codigo).join(', ')}.`);
   if (repos.length) info.push(`🔁 ${repos.length} de reposición: ${repos.map((f) => f.codigo).join(', ')}.`);
 
@@ -450,4 +460,32 @@ export function resumenFamily(r: ResultadoFamily, nombre = 'Family', mayor = 'po
   const avisos = r.motivos.filter((m) => /^(❌|⚠️|⏳)/.test(m));
   if (avisos.length) lineas.push('', 'AVISOS:', ...avisos);
   return lineas.join('\n');
+}
+
+/**
+ * Family sin planilla (19-dic-2026, gax): arma la entrega con el remito solo. Mismos códigos, talles y cantidades que
+ * el remito (así el control da OK), sin nombre ni precios. Las marcas «-1» las sigue teniendo el remito.
+ */
+export function entregaDeRemitoFamily(remito: Remito, hoyIso: string): { fecha: string; renglones: RenglonFamily[]; avisos: string[] } {
+  const renglones: RenglonFamily[] = [];
+  const avisos: string[] = [];
+  for (const x of remito.renglones) {
+    const codigo = x.codigo.toUpperCase().replace(/\s+/g, '');
+    if (!codigo) continue;
+    const ya = renglones.find((r) => r.codigo === codigo);
+    if (ya) {
+      // El mismo código en dos renglones del remito: se juntan (sumando talle por talle).
+      for (const t of x.talles) {
+        const igual = ya.talles.find((y) => talleFamily(y.talle) === talleFamily(t.talle));
+        if (igual) igual.cantidad += t.cantidad; else ya.talles.push({ talle: t.talle, cantidad: t.cantidad });
+      }
+      ya.cantidad += x.cantidad;
+      continue;
+    }
+    renglones.push({ codigo, descripcion: '', precioMayor: 0, precioPublico: 0, cantidad: x.cantidad, talles: x.talles.map((t) => ({ talle: t.talle, cantidad: t.cantidad })) });
+  }
+  const fecha = /^\d{4}-\d{2}-\d{2}$/.test(remito.fecha) ? remito.fecha : hoyIso;
+  if (fecha !== remito.fecha) avisos.push('El remito no tiene fecha legible: se usó la de hoy (cambiala en «✏️ Ver o corregir» si hace falta).');
+  avisos.push('Sin planilla: la reposición suma el stock y no cambia precio ni costo. Para dar de alta los nuevos escribí nombre y precios en «✏️ Ver o corregir».');
+  return { fecha, renglones, avisos };
 }

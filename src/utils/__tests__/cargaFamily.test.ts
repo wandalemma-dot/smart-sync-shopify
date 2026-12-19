@@ -5,7 +5,7 @@ import { avisoLiberar, restarYaSumado, bloquearYaSumado, faltaDeItem,
   noSeEjecuto, planCargaFamily, talleAlta, tituloFamily, type CargaFamily, type DepsCarga, type EstadoCarga, type PlanCarga, type ProductoCarga,
 } from '../cargaFamily';
 import { accionesElegidas, ejecutarCargaFamily, resumenCarga } from './fotosPrueba';
-import { controlarEntregaFamily, leerEntregaFamily, type EntregaFamily } from '../controlFamily';
+import { controlarEntregaFamily, entregaDeRemitoFamily, leerEntregaFamily, type EntregaFamily } from '../controlFamily';
 import { precioYCostoAntes } from '../cargaId';
 import type { Remito } from '../controlFacturas';
 
@@ -604,5 +604,50 @@ describe('marketplaces: la carga actualiza precio y costo (18-dic-2026, gax)', (
     const op = planSolo('SHBSPEC', estadoVacio({ porCodigo: { SHBSPEC: [p.id], GSKPT23: [] }, productos: { [p.id]: igual } })).items[0].opciones[0];
     expect(op.cambios).toBeUndefined();
     expect(op.accion).not.toHaveProperty('ajuste');
+  });
+});
+
+describe('Family con el remito solo, sin planilla (19-dic-2026, gax: «que te dé las dos opciones»)', () => {
+  const REM: Remito = {
+    numero: '0001-00002800', fecha: '2026-12-18', renglones: [
+      { codigo: 'shbspec', cantidad: 6, talles: [{ talle: 'S', cantidad: 2 }, { talle: 'M', cantidad: 4 }] },
+      { codigo: 'GSKPT23', cantidad: 2, talles: [{ talle: 'L', cantidad: 2 }] },
+      { codigo: 'SHBSPEC', cantidad: 1, talles: [{ talle: 'M', cantidad: 1 }] },
+    ],
+  };
+  const armar = (): EntregaFamily => {
+    const { fecha, renglones } = entregaDeRemitoFamily(REM, '2026-12-19');
+    return { id: 'E9', nombre: 'Remito', fecha, renglones, soloRemito: true, shopify: { fecha: 'x', codigos: { SHBSPEC: [], GSKPT23: [] } } };
+  };
+
+  it('arma la entrega con los códigos, talles y cantidades del remito (junta renglones repetidos) y el control da OK', () => {
+    const e = armar();
+    expect(e.fecha).toBe('2026-12-18');
+    expect(e.renglones.map((r) => [r.codigo, r.cantidad, r.talles.map((t) => `${t.talle}/${t.cantidad}`).join(' '), r.precioPublico, r.descripcion]))
+      .toEqual([['SHBSPEC', 7, 'S/2 M/5', 0, ''], ['GSKPT23', 2, 'L/2', 0, '']]);
+    const r = controlarEntregaFamily(e, REM, [e]);
+    expect(r.semaforo).not.toBe('revisar');
+    expect(r.motivos[0]).toMatch(/Sin planilla de entrega.*precio y el costo de Shopify quedan como están/);
+    // Sin fecha en el remito, la de hoy con aviso.
+    const sinFecha = entregaDeRemitoFamily({ ...REM, fecha: '' }, '2026-12-19');
+    expect(sinFecha.fecha).toBe('2026-12-19');
+    expect(sinFecha.avisos.join(' ')).toMatch(/se usó la de hoy/);
+  });
+
+  it('reposición: suma el stock sin tocar precio ni costo; el nuevo no se crea sin nombre ni precios', () => {
+    const e = armar();
+    const r = controlarEntregaFamily(e, REM, [e]);
+    const p = producto('gid://shopify/Product/1', 'Bermuda Short Familyarg Spectrum Negro', { S: 1, M: 0 });
+    p.variantes.forEach((v) => { v.precio = 69000; v.costo = 29325; v.martinez = 0; });
+    const plan = planCargaFamily(r, estadoVacio({ porCodigo: { SHBSPEC: [p.id], GSKPT23: [] }, productos: { [p.id]: p } }), {});
+    const repo = plan.items[0];
+    expect(repo.estado).toBe('listo');
+    const a = repo.opciones[0].accion!;
+    expect(a.tipo === 'reposicion' && a.lineas.map((l) => [l.talle, l.suma])).toEqual([['S', 2], ['M', 5]]);
+    expect(a.tipo === 'reposicion' && a.ajuste).toBeFalsy();
+    expect(repo.opciones[0].cambios).toBeUndefined();
+    const nuevo = plan.items[1];
+    expect(nuevo.estado).toBe('bloqueado');
+    expect(nuevo.motivo).toMatch(/No hay planilla.*nombre ni los precios/);
   });
 });
