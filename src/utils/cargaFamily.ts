@@ -748,6 +748,7 @@ function opcionAlta(r: RenglonFamily): OpcionCarga {
   const avisos: string[] = [];
   const base = { clave: 'alta', etiqueta: `Crear producto nuevo «${titulo}»`, avisos };
   if (!r.talles.length) return { ...base, accion: null, bloqueo: 'La planilla no trae talles: no sé qué variantes crear. Cargalo a mano.' };
+  if (!r.descripcion.trim()) return { ...base, accion: null, bloqueo: 'No hay planilla (se cargó solo el remito): no sé el nombre ni los precios. Escribilos en «✏️ Ver o corregir» de la planilla o subí la planilla, y armá la carga de nuevo.' };
   if (!(r.precioPublico > 0)) return { ...base, accion: null, bloqueo: 'Falta el precio público en la planilla (es el precio de venta).' };
   if (!(r.precioMayor > 0)) return { ...base, accion: null, bloqueo: 'Falta el precio por mayor en la planilla (de ahí sale el costo).' };
   const variantes = r.talles.map((t) => ({ talle: talleAlta(t.talle), sku: `${r.codigo}.${talleAlta(t.talle)}`, cantidad: t.cantidad }));

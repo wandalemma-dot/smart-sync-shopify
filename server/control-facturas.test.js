@@ -741,3 +741,15 @@ describe('mails del aviso de cambio de precio (12-nov-2026)', () => {
     expect(Object.keys(d.cargas)).toEqual(['E-1|X1']);
   });
 });
+
+describe('Family con el remito solo (19-dic-2026)', () => {
+  it('guarda la marca «sin planilla» solo si viene en true', async () => {
+    const { fn } = memoria();
+    const entrega = { id: 'E-2026-12-18-r', nombre: 'Remito 0001 (sin planilla)', fecha: '2026-12-18', origen: 'foto', soloRemito: true,
+      renglones: [{ codigo: 'SHBSPEC', descripcion: '', precioMayor: 0, precioPublico: 0, cantidad: 2, talles: [{ talle: 'S', cantidad: 2 }] }] };
+    await aplicar(fn, { proveedor: 'family', accion: 'guardarEntrega', entrega });
+    expect((await leerTodo(fn, 'family')).entregas[0].soloRemito).toBe(true);
+    await aplicar(fn, { proveedor: 'family', accion: 'guardarEntrega', entrega: { ...entrega, soloRemito: 'si' } });
+    expect((await leerTodo(fn, 'family')).entregas[0].soloRemito).toBeUndefined();
+  });
+});

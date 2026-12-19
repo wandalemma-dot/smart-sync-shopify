@@ -31,7 +31,7 @@ import { PanelCarga } from './PanelCarga';
 import type { Remito } from './utils/controlFacturas';
 import { fmt } from './utils/controlFacturas';
 import {
-  consultarShopifyFamily, controlarEntregaFamily, leerEntregaFamily, leerTextoEntregaFamily, resumenFamily, textoEntregaFamily,
+  consultarShopifyFamily, controlarEntregaFamily, entregaDeRemitoFamily, leerEntregaFamily, leerTextoEntregaFamily, resumenFamily, textoEntregaFamily,
   type EntregaFamily, type FilaFamily, type OpcionesControl, type RenglonFamily, type ResultadoFamily,
 } from './utils/controlFamily';
 import {
@@ -82,7 +82,7 @@ const AMARILLO = '#fbbf24', VERDE = '#34d399';
 const tdN: React.CSSProperties = { ...td, whiteSpace: 'nowrap' };
 const esExcel = (f: File) => /\.(xlsx|xls)$/i.test(f.name);
 const firma = (rs: RenglonFamily[]) => rs.map((r) => `${r.codigo}:${r.cantidad}`).sort().join('|');
-type Leida = { fecha: string; renglones: RenglonFamily[]; dudas?: string[]; origen: 'excel' | 'foto' | 'manual'; nombre: string; avisos: string[]; documento?: EntregaFamily['documento'] };
+type Leida = { fecha: string; renglones: RenglonFamily[]; dudas?: string[]; origen: 'excel' | 'foto' | 'manual'; nombre: string; avisos: string[]; documento?: EntregaFamily['documento']; soloRemito?: boolean };
 
 /** Ullua: el remito o la factura (fotos, o PDF pasado a fotos) leído con IA y pasado a la entrega. */
 async function leerDocumentoUllua(files: File[], aFotos?: (f: File[]) => Promise<File[]>): Promise<Leida> {
@@ -201,6 +201,8 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
     const completa = manual === 'cerrada' || (manual !== 'abierta' && estadoShopifyEntrega(r.filas.map((f) => f.codigo), deEntrega).completa);
     return { r, cargas: deEntrega, completa, manual };
   }), [resultados, cargas, archivo]);
+  // Family: con la planilla, o con la foto del remito sola (19-dic-2026).
+  const puedeControlar = !ocupado && (planilla.length > 0 || (!cfg.unPapel && fotosRemito.length > 0));
   const pendientes = tarjetas.filter((t) => !t.completa);
   const cargadas = tarjetas.filter((t) => t.completa);
 
@@ -228,14 +230,15 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
     } finally { setOcupado(''); }
   }
 
-  /** Guarda una planilla nueva (o actualiza la misma si ya estaba) y le suma el remito. */
-  async function guardarNueva(leida: Leida, fotos: File[], planillaFiles: File[] = [], papelFiles: File[] = []) {
+  /** Guarda una planilla nueva (o actualiza la misma si ya estaba) y le suma el remito (de las fotos, o ya leído). */
+  async function guardarNueva(leida: Leida, fotos: File[], planillaFiles: File[] = [], papelFiles: File[] = [], remitoLeido?: Remito) {
     const nuevos: string[] = [];
     const repetida = entregas.find((x) => x.fecha === leida.fecha && firma(x.renglones) === firma(leida.renglones));
     const id = repetida?.id || `E-${leida.fecha}-${slug(leida.nombre).slice(0, 30)}-${Date.now().toString(36)}`;
     let entrega: EntregaFamily = {
       id, nombre: leida.nombre, fecha: leida.fecha, origen: leida.origen, renglones: leida.renglones, dudas: leida.dudas ?? [],
       ...(leida.documento ?? repetida?.documento ? { documento: leida.documento ?? repetida?.documento } : {}),
+      ...(leida.soloRemito ? { soloRemito: true } : {}),
     };
     entrega = await conShopify(entrega);
     await api({ accion: 'guardarEntrega', entrega });
@@ -244,13 +247,36 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
     const u = leida.renglones.reduce((s, r) => s + r.cantidad, 0);
     nuevos.push(`${cfg.unPapel ? leida.nombre : 'Planilla'} del ${fechaAr(leida.fecha)} ${repetida ? 'actualizada (ya estaba cargada)' : 'guardada'}: ${leida.renglones.length} artículos, ${u} unidades.`, ...leida.avisos);
     if (entrega.shopify?.error) nuevos.push(`No pude consultar Shopify: ${entrega.shopify.error}`);
-    if (fotos.length) nuevos.push(await remitoDeFotos(id, fotos));
+    if (remitoLeido) {
+      await api({ accion: 'guardarRemito', facturaId: id, remito: remitoLeido });
+      if (remitoLeido.dudas?.length) nuevos.push('Revisá las dudas que marqué en el remito.');
+    } else if (fotos.length) nuevos.push(await remitoDeFotos(id, fotos));
     await recargar();
     setAvisos(nuevos);
     setAbierta(id);
   }
 
+  /**
+   * Family con el remito solo (19-dic-2026, gax: «que te dé las dos opciones… si cargás solamente los remitos, que
+   * igual te deje cargar»): la foto del remito arma la entrega (códigos, talles y cantidades), sin nombre ni precios.
+   */
+  async function controlarSoloRemito() {
+    setOcupado('Leyendo la foto del remito… (puede tardar un minuto)');
+    let remito: Remito;
+    try { remito = await leerFotos<Remito>(fotosRemito, 'remito'); }
+    catch (e) { setAvisos([`No pude leer la foto del remito: ${mensaje(e)} Podés escribir la planilla a mano.`]); setOcupado(''); return; }
+    setOcupado('');
+    if (!remito.renglones.length) { setAvisos(['No encontré artículos en la foto del remito. Probá con otra foto o escribí la planilla a mano.']); return; }
+    const { fecha, renglones, avisos: av } = entregaDeRemitoFamily(remito, hoy());
+    const leida: Leida = {
+      fecha, renglones, origen: 'foto', nombre: `Remito ${remito.numero || 'sin número'} (sin planilla)`, avisos: av, dudas: remito.dudas ?? [], soloRemito: true,
+    };
+    try { await guardarNueva(leida, [], [], fotosRemito, remito); } catch (e) { setAvisos([mensaje(e)]); return; }
+    setFotosRemito([]);
+  }
+
   async function controlar() {
+    if (!planilla.length && !cfg.unPapel && fotosRemito.length) { await controlarSoloRemito(); return; }
     if (!planilla.length) return;
     let leida: Leida;
     if (cfg.unPapel) {
@@ -433,7 +459,7 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
         catch (e) { hechos.push(`Trello: no pude adjuntar «${a.nombre}» (${mensaje(e)}).`); }
       }
     } catch (e) { hechos.push(`Trello: ${mensaje(e)}`); }
-    if (!files.planilla.length && !cfg.unPapel) hechos.push('Trello: la planilla no está en esta pantalla; adjuntala con «📎 Planilla».');
+    if (!files.planilla.length && !cfg.unPapel && !r.entrega.soloRemito) hechos.push('Trello: la planilla no está en esta pantalla; adjuntala con «📎 Planilla».');
     if (!files.remito.length) hechos.push(cfg.unPapel ? 'Trello: las fotos del remito o la factura no están en esta pantalla; adjuntalas con «📎».' : 'Trello: la foto del remito no está en esta pantalla; adjuntala con «📎 Remito».');
     return hechos;
   }
@@ -492,8 +518,8 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
             <Archivo etiqueta="2 · 📷 Foto del remito" accept="image/*" multiple disabled={!!ocupado} onArchivos={(f) => setFotosRemito(f)} />
             <span style={{ fontSize: '0.82rem', opacity: fotosRemito.length ? 1 : 0.5 }}>{fotosRemito.length ? `✔ ${fotosRemito.length} foto(s)` : 'sin elegir'}</span>
           </>}
-          <button style={{ ...botonPrincipal, opacity: planilla.length && !ocupado ? 1 : 0.5, cursor: planilla.length && !ocupado ? 'pointer' : 'not-allowed' }}
-            disabled={!planilla.length || !!ocupado} onClick={controlar}>Controlar</button>
+          <button style={{ ...botonPrincipal, opacity: puedeControlar ? 1 : 0.5, cursor: puedeControlar ? 'pointer' : 'not-allowed' }}
+            disabled={!puedeControlar} onClick={controlar}>{!cfg.unPapel && !planilla.length && fotosRemito.length ? 'Controlar (solo remito)' : 'Controlar'}</button>
           <button style={enlace} onClick={() => { setAMano(aMano === null ? 'Fecha \n' : null); setPlanilla([]); }}>{aMano === null ? `o escribir ${cfg.unPapel ? 'la entrega' : 'la planilla'} a mano` : 'cancelar'}</button>
         </div>
         {aMano !== null && <EditorTexto texto={aMano} onTexto={setAMano} onGuardar={guardarAMano} onCancelar={() => setAMano(null)} ayuda={ayudaDe(cfg)} etiqueta="💾 Guardar y controlar" />}
@@ -504,7 +530,7 @@ export default function ControlFamily({ prov = 'family', aFotos }: { prov?: Prov
             ? <>Subí el remito de New Arrecife: el Excel (remito digital, lo más seguro) o, si no lo tenés, la foto o el PDF. No trae precios: el PMV, el PVP y la curva salen de la lista de precios. Los talles salen de la curva × la cantidad de curvas que llegaron; los de EE.UU. (parte del calzado y las ojotas) se escriben a mano. Costo = PMV − 15% (contrato); los nuevos se crean con el PVP de la lista (se puede cambiar). Con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. En lo que ya existe pongo el costo nuevo en todos los talles y subo el precio si está más barato (nunca lo bajo).</>
             : cfg.unPapel
             ? <>Subí la foto del remito (los precios traen IVA: los divido por 1,21) o de la factura (sin IVA). El precio de cada renglón es el de la curva: lo divido por las unidades de la curva (S1 M2 L3 XL2 = 8; mujer S2 M2 L2 XL2). Costo = precio c/u sin IVA − 15%; los nuevos se crean con el precio c/u × 2 (se puede cambiar). Te digo cuáles son nuevos y cuáles reposición, y con «⬆️ Cargar en Shopify» sumo el stock en {sucursal}, siempre con tu confirmación. En lo que ya existe pongo el costo nuevo en todos los talles y subo el precio si está más barato (nunca lo bajo).</>
-            : <>Family no factura: controlo la planilla contra el remito, te digo qué artículos son nuevos y cuáles reposición (los busco en Shopify) y te aviso si cambió algún precio. Con «⬆️ Cargar en Shopify» creo los nuevos y sumo la reposición en {sucursal}, siempre con tu confirmación. En lo que ya existe pongo el costo nuevo en todos los talles y subo el precio si está más barato (nunca lo bajo).</>}
+            : <>Family no factura: controlo la planilla contra el remito (si no tenés la planilla, subí solo la foto del remito: sumo el stock de lo que ya existe sin tocar precio ni costo, y los nuevos piden nombre y precios), te digo qué artículos son nuevos y cuáles reposición (los busco en Shopify) y te aviso si cambió algún precio. Con «⬆️ Cargar en Shopify» creo los nuevos y sumo la reposición en {sucursal}, siempre con tu confirmación. En lo que ya existe pongo el costo nuevo en todos los talles y subo el precio si está más barato (nunca lo bajo).</>}
         </p>
       </div>
 
@@ -671,7 +697,7 @@ function TarjetaFamily({ cfg, r, abierta, ocupado, cargas, cerrada, cerradaAMano
       </div>
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-        <Parte ok titulo={cfg.unPapel ? 'Artículos' : 'Planilla'} detalle={`${r.filas.length} artículos${e.origen === 'foto' ? ' (de la foto)' : e.origen === 'manual' ? ' (escrita a mano)' : ''}`}>
+        <Parte ok={!e.soloRemito} titulo={cfg.unPapel ? 'Artículos' : 'Planilla'} detalle={e.soloRemito ? `sin planilla: ${r.filas.length} artículos del remito` : `${r.filas.length} artículos${e.origen === 'foto' ? ' (de la foto)' : e.origen === 'manual' ? ' (escrita a mano)' : ''}`}>
           <button style={botonChico} onClick={() => abrir('planilla')}>✏️ Ver o corregir</button>
         </Parte>
         {servant && <Parte ok={!faltanTalles.length} titulo="Talles" detalle={faltanTalles.length ? `faltan en ${faltanTalles.length} de ${e.renglones.length}` : 'escritos'}>
