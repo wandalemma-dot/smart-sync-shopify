@@ -439,7 +439,7 @@ export function controlarEntregaFamily(e: EntregaFamily, remito: Remito | null |
   const repos = filas.filter((f) => f.tipo === 'reposicion');
   if (e.soloRemito) {
     const sinPrecio = filas.filter((f) => !(f.precioPublico > 0) || !(f.precioMayor > 0));
-    info.unshift(`📄 Sin planilla de entrega (se cargó solo el remito): en la reposición se suma el stock y el precio y el costo de Shopify quedan como están.${sinPrecio.some((f) => f.tipo === 'nuevo') ? ' Los nuevos necesitan nombre, precio público y por mayor: escribilos en «✏️ Ver o corregir» de la planilla, o subí la planilla.' : ''}`);
+    info.unshift(`📄 Sin planilla de entrega (se cargó solo el remito): en la reposición se suma el stock y el precio y el costo de Shopify quedan como están.${sinPrecio.some((f) => f.tipo === 'nuevo') ? ' Los nuevos: si en la tienda está el mismo modelo en otro color, la carga toma su precio y costo y vos escribís el color; si no, necesitan nombre, precio público y por mayor: escribilos en «✏️ Ver o corregir» de la planilla, o subí la planilla.' : ''}`);
   }
   if (nuevos.length) info.push(`🆕 ${nuevos.length} artículo(s) nuevo(s), hay que darlos de alta: ${nuevos.map((f) => f.codigo).join(', ')}.`);
   if (repos.length) info.push(`🔁 ${repos.length} de reposición: ${repos.map((f) => f.codigo).join(', ')}.`);
