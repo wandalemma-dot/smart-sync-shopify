@@ -8,7 +8,7 @@
 // ============================================================================
 import { useState, type CSSProperties } from 'react';
 import { fmt } from './utils/controlFacturas';
-import { bajaConMargen, fotosFaltantes, leerPrecio, precioAEscribir, sugeridoBaja, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type TalleBloqueado, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
+import { bajaConMargen, costoAlta, faltaColor, fotosFaltantes, leerPrecio, precioAEscribir, sugeridoBaja, resumenCarga, textoSeparar, type AjustePrecio, type EleccionesCarga, type ItemCarga, type NoEntroCarga, type OpcionCarga, type PackCarga, type PlanCarga, type TablaItem, type TalleBloqueado, type ReposicionFamily, type AltaFamily } from './utils/cargaFamily';
 import { margenPct } from './utils/margen';
 import { ordenesQueSalen, textoNoEntraron, type OrdenQueSale } from './utils/cargaId';
 import { Copiar } from './EntregasPartes';
@@ -68,6 +68,8 @@ export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, e
   const res = resumenCarga(plan, efectivas);
   // Productos nuevos tildados sin foto: no se crean (4-dic-2026, gax).
   const sinFoto = plan.items.filter((it) => !quitados.has(it.codigo) && fotosFaltantes(it, efectivas[it.codigo]).length > 0);
+  // Family con el remito solo (21-dic-2026): sin el color en el nombre o sin costo, el nuevo no se crea.
+  const sinDatos = plan.items.filter((it) => !quitados.has(it.codigo) && faltanDatosAlta(it, efectivas[it.codigo]));
   return (
     <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, border: '1px solid rgba(99,102,241,0.6)', background: 'rgba(99,102,241,0.08)' }}>
       <strong>⬆️ Carga en Shopify ({sucursal}): revisá antes de confirmar</strong>
@@ -101,6 +103,9 @@ export function PanelCarga({ plan, ocupado, onConfirmar, onCancelar, sucursal, e
         </span>
         {sinFoto.length > 0 && <span style={{ color: NARANJA, fontSize: '0.84rem', fontWeight: 600 }}>
           📷 {sinFoto.length === 1 ? `${sinFoto[0].codigo} es un producto nuevo y no tiene foto: no se carga hasta agregarla.` : `${sinFoto.length} productos nuevos sin foto (${sinFoto.map((it) => it.codigo).join(', ')}): no se cargan hasta agregarla.`}
+        </span>}
+        {sinDatos.length > 0 && <span style={{ color: NARANJA, fontSize: '0.84rem', fontWeight: 600 }}>
+          ✏️ {sinDatos.map((it) => it.codigo).join(', ')}: falta escribir el color en el nombre{sinDatos.some((it) => faltaCostoAlta(it, efectivas[it.codigo])) ? ' o el costo' : ''}. No se crea{sinDatos.length > 1 ? 'n' : ''} hasta completarlo.
         </span>}
         {!res.lineas.length && quitados.size > 0 && onMailSolo && <button style={botonChico} disabled={ocupado} onClick={onMailSolo}>Armar el mail de lo que no llegó</button>}
       </div>
@@ -231,10 +236,14 @@ function FilaCarga({ it, eleccion, onElegir, onCantidad, onTabla, onDestino, onT
         fotosColor={eleccion?.fotosColor} onFotosColor={(color, fotos) => onElegir({ fotosColor: { ...(eleccion?.fotosColor ?? {}), [claveColorFoto(color)]: fotos } })} /> : null}
       {a?.tipo === 'alta' && !op?.partes && <div style={{ marginTop: 4 }}>
         Crear producto nuevo: <input value={eleccion?.titulo ?? a.titulo} onChange={(ev) => onElegir({ titulo: ev.target.value })} style={{ ...inputSt, width: 'min(420px, 100%)' }} />
-        {a.precioEditable && <PrecioAlta a={a} precio={eleccion?.precio} disabled={ocupado} onPrecio={(precio) => onElegir({ precio })} />}
+        {a.referencia && faltaColor(a, eleccion?.titulo) && <div style={{ color: NARANJA, fontSize: '0.84rem', marginTop: 2 }}>
+          ✏️ Escribí el color al final del nombre: el remito no lo dice («{a.referencia.titulo}» es el {a.referencia.codigo}).
+        </div>}
+        {a.precioEditable && <PrecioAlta a={a.referencia ? { ...a, costo: costoAlta(a, eleccion?.costo) } : a} precio={eleccion?.precio} disabled={ocupado} onPrecio={(precio) => onElegir({ precio })} />}
+        {a.referencia && <CostoAlta a={a} costo={eleccion?.costo} disabled={ocupado} onCosto={(costo) => onElegir({ costo })} />}
         <FotosAlta fotos={eleccion?.fotos ?? []} nombre={eleccion?.titulo ?? a.titulo} disabled={ocupado} onFotos={(fotos) => onElegir({ fotos })} />
         <div style={{ opacity: 0.8, marginTop: 2 }}>
-          {a.vendor ? `Marca ${a.vendor} · ` : ''}Tipo {a.productType}{a.precioEditable ? '' : ` · precio ${fmt(a.precio)}`}{a.lista ? (a.precio > Math.round(a.lista * 2) ? ` (lista ${fmt(a.lista)} × 2 = ${fmt(Math.round(a.lista * 2))} no llega al 50%: subido)` : ` (lista ${fmt(a.lista)} × 2)`) : ''} · costo {fmt(a.costo)}{a.lista && a.bonificacion ? ` (lista − ${a.bonificacion}%)` : ''}{a.lista ? ` · margen ${pct(margenPct(a.precio, a.costo))}` : ''} · {a.variantes.map((v) => `${v.talle === 'Default Title' ? 'sin talle' : v.talle}:${v.cantidad}`).join(' ')} · SKU {a.variantes[0]?.sku}{a.variantes.length > 1 ? '…' : ''} · etiquetas {a.etiquetas.join(', ')}
+          {a.vendor ? `Marca ${a.vendor} · ` : ''}Tipo {a.productType}{a.precioEditable ? '' : ` · precio ${fmt(a.precio)}`}{a.lista ? (a.precio > Math.round(a.lista * 2) ? ` (lista ${fmt(a.lista)} × 2 = ${fmt(Math.round(a.lista * 2))} no llega al 50%: subido)` : ` (lista ${fmt(a.lista)} × 2)`) : ''} · costo {Number.isFinite(costoAlta(a, eleccion?.costo)) ? fmt(costoAlta(a, eleccion?.costo)) : 'falta escribirlo'}{a.lista && a.bonificacion ? ` (lista − ${a.bonificacion}%)` : ''}{a.lista ? ` · margen ${pct(margenPct(a.precio, a.costo))}` : ''} · {a.variantes.map((v) => `${v.talle === 'Default Title' ? 'sin talle' : v.talle}:${v.cantidad}`).join(' ')} · SKU {a.variantes[0]?.sku}{a.variantes.length > 1 ? '…' : ''} · etiquetas {a.etiquetas.join(', ')}
         </div>
       </div>}
       {a?.tipo === 'reposicion' && !op?.partes && <Reposicion a={a} enFilas={onCantidad && (onDestino || onTalleId) && it.talles?.length ? it.talles.map((t) => t.destino ?? '') : []} />}
@@ -383,7 +392,45 @@ function PrecioAlta({ a, precio, disabled, onPrecio }: { a: AltaFamily; precio?:
         style={{ ...inputSt, width: 110, borderColor: texto.trim() && !valido ? ROJO : undefined }} />
       <span style={{ opacity: 0.8 }}>
         {texto.trim() && !valido ? <span style={{ color: ROJO }}>no es un precio: se usa el sugerido {fmt(a.precio)}</span>
-          : <>sugerido {fmt(a.precio)}{a.origenPrecio ? ` (${a.origenPrecio})` : a.precioBase ? ` (c/u sin IVA ${fmt(a.precioBase)} × 2)` : ''} · margen {pct(margenPct(final, a.costo))}</>}
+          : <>sugerido {fmt(a.precio)}{a.origenPrecio ? ` (${a.origenPrecio})` : a.precioBase ? ` (c/u sin IVA ${fmt(a.precioBase)} × 2)` : ''}{Number.isFinite(a.costo) && a.costo > 0 ? <> · margen {pct(margenPct(final, a.costo))}</> : null}</>}
+      </span>
+    </div>
+  );
+}
+
+/** Family con el remito solo: falta el color en el nombre o el costo del producto nuevo elegido. */
+function altaElegida(it: ItemCarga, e?: Eleccion): AltaFamily | null {
+  if (it.estado !== 'listo' && it.estado !== 'elegir') return null;
+  const op = it.opciones.find((o) => o.clave === (e?.clave ?? it.opciones[0]?.clave));
+  return op?.accion?.tipo === 'alta' && !op.bloqueo ? op.accion : null;
+}
+function faltaCostoAlta(it: ItemCarga, e?: Eleccion): boolean {
+  const a = altaElegida(it, e);
+  return !!a?.referencia && !(costoAlta(a, e?.costo) > 0);
+}
+function faltanDatosAlta(it: ItemCarga, e?: Eleccion): boolean {
+  const a = altaElegida(it, e);
+  return !!a?.referencia && (faltaColor(a, e?.titulo) || faltaCostoAlta(it, e));
+}
+
+/**
+ * Family con el remito solo (21-dic-2026): el costo viene del mismo modelo en otro color y se puede cambiar. Si no se
+ * pudo tomar (promo, costos distintos), hay que escribirlo.
+ */
+function CostoAlta({ a, costo, disabled, onCosto }: { a: AltaFamily; costo?: number; disabled: boolean; onCosto: (c: number | undefined) => void }) {
+  const [texto, setTexto] = useState(costo === undefined ? '' : String(costo));
+  const tomado = Number.isFinite(a.costo) && a.costo > 0;
+  const valido = costo !== undefined && Number.isFinite(costo) && costo > 0;
+  const leer = (t: string) => { const n = Number(t.replace(/[$\s.]/g, '').replace(',', '.')); return t.trim() ? n : undefined; };
+  return (
+    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+      <span>Costo:</span>
+      <input value={texto} disabled={disabled} inputMode="decimal" placeholder={tomado ? String(a.costo) : 'escribilo'}
+        onChange={(ev) => { setTexto(ev.target.value); onCosto(leer(ev.target.value)); }}
+        style={{ ...inputSt, width: 110, borderColor: (texto.trim() && !valido) || (!tomado && !valido) ? NARANJA : undefined }} />
+      <span style={{ opacity: 0.8 }}>
+        {texto.trim() && !valido ? <span style={{ color: NARANJA }}>no es un costo{tomado ? `: se usa ${fmt(a.costo)}` : ''}</span>
+          : tomado ? <>el de «{a.referencia?.titulo}»: {fmt(a.costo)}</> : <span style={{ color: NARANJA }}>no lo pude tomar de «{a.referencia?.titulo}»: escribilo</span>}
       </span>
     </div>
   );

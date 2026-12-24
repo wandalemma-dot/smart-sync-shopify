@@ -113,8 +113,10 @@ export interface VarianteCarga {
   id: string; talle: string; sku: string; inventoryItemId: string; seguimiento: boolean; disponible: number | null;
   /** Precio y costo de hoy (null = no se sabe) y disponible en Martínez (null = sin alta o no se sabe). */
   precio?: number | null; costo?: number | null; martinez?: number | null;
+  /** Precio tachado (compareAtPrice): el producto está en promo. */
+  tachado?: number | null;
 }
-export interface ProductoCarga { id: string; titulo: string; estado: string; etiquetas: string[]; variantes: VarianteCarga[] }
+export interface ProductoCarga { id: string; titulo: string; estado: string; etiquetas: string[]; variantes: VarianteCarga[]; tipoProducto?: string }
 export interface ProductoLista { id: string; titulo: string; estado: string; etiquetas: string[] }
 export interface EstadoCarga {
   locationId: string;
@@ -125,6 +127,11 @@ export interface EstadoCarga {
   familia: ProductoLista[];
   /** Variantes y stock en FAMILYARG de los productos que pueden recibir stock. */
   productos: Record<string, ProductoCarga>;
+  /**
+   * Family con el remito solo (21-dic-2026): código nuevo → productos del mismo modelo en otro color (mismo código
+   * cambiando los dos números del final), de donde se toman precio y costo.
+   */
+  hermanos?: Record<string, { id: string; codigo: string }[]>;
 }
 /**
  * Lo que llegó de menos (14-dic-2026, gax: «que no se cancele todo el producto, sino que cuando uno pone las cantidades
@@ -332,8 +339,8 @@ const Q_FAMILY = (q: string) => `query($cursor: String) {
 // Precio, costo y stock de Martínez: para actualizar precio y costo al cargar (18-dic-2026, gax).
 const Q_PRODUCTO = `query($id: ID!, $loc: ID!, $mar: ID!) {
   product(id: $id) {
-    id title status tags
-    variants(first: 100) { nodes { id title sku price inventoryItem { id tracked unitCost { amount }
+    id title status tags productType
+    variants(first: 100) { nodes { id title sku price compareAtPrice inventoryItem { id tracked unitCost { amount }
       inventoryLevel(locationId: $loc) { quantities(names: ["available"]) { name quantity } }
       martinez: inventoryLevel(locationId: $mar) { quantities(names: ["available"]) { name quantity } } } } }
   }
@@ -342,8 +349,8 @@ const Q_PRODUCTO = `query($id: ID!, $loc: ID!, $mar: ID!) {
 interface Pagina<T> { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: T[] }
 type NodoVariante = { sku: string | null; product: { id: string; tags?: string[] } };
 type NodoProducto = {
-  id: string; title: string; status: string; tags?: string[];
-  variants: { nodes: { id: string; title: string; sku: string | null; price?: string | null; inventoryItem: {
+  id: string; title: string; status: string; tags?: string[]; productType?: string | null;
+  variants: { nodes: { id: string; title: string; sku: string | null; price?: string | null; compareAtPrice?: string | null; inventoryItem: {
     id: string; tracked: boolean; unitCost?: { amount: string | number } | null;
     inventoryLevel: { quantities: { name: string; quantity: number }[] } | null;
     martinez?: { quantities: { name: string; quantity: number }[] } | null;
@@ -397,13 +404,23 @@ export async function leerEstadoCarga(renglones: RenglonFamily[], gql: Gql, m: M
   }
   const ids = new Set<string>(Object.values(porCodigo).flat());
   for (const r of sinProducto) for (const c of candidatosPorNombre(r.descripcion, familia).slice(0, 4)) ids.add(c.id);
+  // Family con el remito solo (21-dic-2026, gax): sin nombre ni precios, se busca el mismo modelo en otro color.
+  const hermanos: Record<string, { id: string; codigo: string }[]> = {};
+  if (m.id === 'family') {
+    for (const r of sinProducto.filter((x) => !x.descripcion.trim())) {
+      const hs = await hermanosDelCodigo(r.codigo, familia, gql);
+      if (!hs.length) continue;
+      hermanos[r.codigo] = hs;
+      for (const h of hs) ids.add(h.id);
+    }
+  }
   const productos: Record<string, ProductoCarga> = {};
   for (const id of ids) {
     const d = (await gql(Q_PRODUCTO, { id, loc: loc.id, mar: mar?.id ?? loc.id })) as { product: NodoProducto | null };
     const p = d.product;
     if (!p) continue;
     productos[id] = {
-      id: p.id, titulo: p.title, estado: p.status, etiquetas: p.tags ?? [],
+      id: p.id, titulo: p.title, estado: p.status, etiquetas: p.tags ?? [], ...(p.productType ? { tipoProducto: p.productType } : {}),
       variantes: p.variants.nodes.map((v) => {
         const nivel = v.inventoryItem?.inventoryLevel;
         const q = nivel?.quantities.find((x) => x.name === 'available');
@@ -413,14 +430,52 @@ export async function leerEstadoCarga(renglones: RenglonFamily[], gql: Gql, m: M
           id: v.id, talle: v.title, sku: v.sku || '', inventoryItemId: v.inventoryItem?.id || '', seguimiento: !!v.inventoryItem?.tracked,
           // Sin nivel = la variante no está dada de alta en FAMILYARG (no es cero).
           disponible: nivel ? (Number.isFinite(Number(q?.quantity)) ? Number(q!.quantity) : null) : null,
-          precio: num(v.price), costo: num(v.inventoryItem?.unitCost?.amount),
+          precio: num(v.price), costo: num(v.inventoryItem?.unitCost?.amount), tachado: num(v.compareAtPrice),
           // Sin la sucursal Martínez no se sabe: se toma como desconocido (el servidor igual protege el costo).
           martinez: mar && v.inventoryItem?.martinez ? num(qm?.quantity) : null,
         };
       }),
     };
   }
-  return { locationId: loc.id, posId: pos?.id ?? null, porCodigo, familia, productos };
+  return { locationId: loc.id, posId: pos?.id ?? null, porCodigo, familia, productos, ...(Object.keys(hermanos).length ? { hermanos } : {}) };
+}
+
+/**
+ * Family (21-dic-2026, gax: «hay una remera Fired Adams ya cargada… que tome algo de referencia»): el mismo modelo en
+ * otro color tiene el mismo código cambiando los dos números del final (BFRMCFA02 → BFRMCFA01). Devuelve la parte que
+ * se repite («BFRMCFA»), o null si el código no termina así.
+ */
+export function prefijoModelo(codigo: string): string | null {
+  const m = /^([A-Z0-9]*[A-Z])(\d{2})$/.exec(String(codigo ?? '').trim().toUpperCase());
+  return m && m[1].length >= 4 ? m[1] : null;
+}
+/** El código de otro color del mismo modelo que lleva un SKU o una etiqueta (null = no es del modelo, o es el mismo código). */
+export function codigoHermano(valor: string, codigo: string, esSku: boolean): string | null {
+  const pre = prefijoModelo(codigo);
+  if (!pre) return null;
+  const v = String(valor ?? '').trim().toUpperCase();
+  const m = new RegExp(`^${pre}(\\d{2})(.*)$`).exec(v);
+  if (!m) return null;
+  const otro = `${pre}${m[1]}`;
+  if (otro === codigo.toUpperCase()) return null;
+  if (!esSku) return m[2] ? null : otro;
+  return !m[2] || /^[.\-_/ ]/.test(m[2]) || /^(XXS|XS|S|M|L|XL|XXL|XXXL|[2-5]XL|TU|U)$/.test(m[2]) ? otro : null;
+}
+const Q_HERMANOS = `query($q: String!) { productVariants(first: 100, query: $q) { nodes { sku product { id } } } }`;
+async function hermanosDelCodigo(codigo: string, familia: ProductoLista[], gql: Gql): Promise<{ id: string; codigo: string }[]> {
+  const pre = prefijoModelo(codigo);
+  if (!pre) return [];
+  const out = new Map<string, string>();
+  const d = (await gql(Q_HERMANOS, { q: `sku:${pre}*` })) as { productVariants: { nodes: { sku: string | null; product: { id: string } }[] } };
+  for (const n of d.productVariants.nodes) {
+    const c = codigoHermano(n.sku || '', codigo, true);
+    if (c && !out.has(n.product.id)) out.set(n.product.id, c);
+  }
+  for (const p of familia) for (const t of p.etiquetas) {
+    const c = codigoHermano(t, codigo, false);
+    if (c && !out.has(p.id)) out.set(p.id, c);
+  }
+  return [...out].map(([id, c]) => ({ id, codigo: c })).slice(0, 4);
 }
 
 // ---------------------------------------------------------------------------
@@ -451,6 +506,12 @@ export interface AltaFamily {
   precioBase?: number;
   /** Reef (26-nov-2026): de dónde sale el precio sugerido («PVP de la lista»). */
   origenPrecio?: string;
+  /**
+   * Family con el remito solo (21-dic-2026, gax): precio y costo tomados del mismo modelo en otro color. El remito no
+   * dice el color: `base` es el nombre sin el color y hay que escribirlo (si el nombre queda igual a `base` o al del
+   * otro color, no se crea). El costo se puede cambiar; NaN = no se pudo tomar y hay que escribirlo.
+   */
+  referencia?: { titulo: string; codigo: string; base: string };
   /**
    * Fotos del producto (4-dic-2026, gax: «que exija sí o sí agregar fotos»): direcciones temporales de Shopify
    * (api/foto-producto.js). Sin ninguna, el producto nuevo no se crea.
@@ -767,6 +828,68 @@ function opcionAlta(r: RenglonFamily): OpcionCarga {
   };
 }
 
+/** Palabras de color al final de un título de Family («Fired Adams Negro», «Skate Short Verde Militar»). */
+const COLORES_TITULO = new Set(['NEGRO', 'NEGRA', 'BLANCO', 'BLANCA', 'GRIS', 'VERDE', 'AZUL', 'ROJO', 'ROJA', 'BEIGE', 'MARRON', 'ROSA', 'CELESTE',
+  'AMARILLO', 'NARANJA', 'VIOLETA', 'LILA', 'FUCSIA', 'BORDO', 'CREMA', 'HUESO', 'NATURAL', 'ARENA', 'TOSTADO', 'MOSTAZA', 'OLIVA', 'CHOCOLATE',
+  'MILITAR', 'PINO', 'OSCURO', 'OSCURA', 'CLARO', 'CLARA', 'MELANGE', 'MULTI', 'TOTAL', 'MARINO', 'ARBOLEDA', 'TIZA', 'CAMEL', 'KHAKI', 'CAQUI', 'TOPO', 'PETROLEO', 'VISON']);
+/** El título sin las palabras de color del final (si todas son de color, queda igual). */
+export function sinColorFinal(titulo: string): string {
+  const ps = String(titulo ?? '').trim().split(/\s+/);
+  let i = ps.length;
+  while (i > 1 && COLORES_TITULO.has(norm(ps[i - 1]))) i--;
+  return i === ps.length || i < 2 ? ps.join(' ') : ps.slice(0, i).join(' ');
+}
+/** Un mismo número en todas las variantes que lo tienen (null = ninguna o distintos). */
+const unico = (xs: (number | null | undefined)[]): number | null => {
+  const v = xs.filter((x): x is number => typeof x === 'number' && x > 0);
+  return v.length && new Set(v.map((x) => Math.round(x * 100))).size === 1 ? v[0] : null;
+};
+
+/**
+ * Family con el remito solo (21-dic-2026, gax: «este producto no tiene precio, porque me pasó solo el remito, pero hay
+ * una remera Fired Adams ya cargada… que tome el precio»): se crea con el precio y el costo que tiene hoy el mismo
+ * modelo en otro color. Si ese está en promo (precio tachado), se toma el precio normal y el costo hay que escribirlo
+ * (en las promos también se baja el costo). El color se escribe en el nombre.
+ */
+function opcionHermano(r: RenglonFamily, p: ProductoCarga | undefined, codigoOtro: string): OpcionCarga | null {
+  if (!p) return null;
+  const avisos: string[] = [];
+  const base = sinColorFinal(p.titulo);
+  const etiqueta = `Crear producto nuevo con el precio y el costo de «${p.titulo}» (${codigoOtro})`;
+  const tachado = unico(p.variantes.map((v) => (v.tachado && v.precio && v.tachado > v.precio ? v.tachado : null)));
+  const enPromo = p.variantes.some((v) => v.tachado && v.precio && v.tachado > v.precio);
+  const precio = enPromo ? tachado : unico(p.variantes.map((v) => v.precio));
+  if (!precio) return { clave: `hermano:${p.id}`, etiqueta, accion: null, avisos, bloqueo: `sus talles tienen precios distintos o no tienen precio: no sé cuál tomar. Escribí el precio en «✏️ Ver o corregir» de la planilla.` };
+  let costo = enPromo ? NaN : unico(p.variantes.map((v) => v.costo)) ?? NaN;
+  if (enPromo) avisos.push(`«${p.titulo}» está en promo: tomo el precio normal (${fmt(precio)}), y el costo lo tenés que escribir (en las promos también se baja el costo).`);
+  else if (Number.isNaN(costo)) avisos.push(`Los talles de «${p.titulo}» tienen costos distintos o no tienen costo: escribí el costo.`);
+  if (Number.isFinite(costo) && costo >= precio) { avisos.push(`El costo de «${p.titulo}» (${fmt(costo)}) no es menor que el precio: escribí el costo.`); costo = NaN; }
+  const { tipo } = partesFamily(p.titulo);
+  const variantes = r.talles.map((t) => ({ talle: talleAlta(t.talle), sku: `${r.codigo}.${talleAlta(t.talle)}`, cantidad: t.cantidad }));
+  const repetidos = variantes.filter((v, i) => variantes.findIndex((x) => x.talle === v.talle) !== i).map((v) => v.talle);
+  if (repetidos.length) return { clave: `hermano:${p.id}`, etiqueta, accion: null, avisos, bloqueo: `el talle ${[...new Set(repetidos)].join(', ')} está dos veces en el remito.` };
+  return {
+    clave: `hermano:${p.id}`, etiqueta, avisos,
+    accion: {
+      tipo: 'alta', titulo: base, productType: tipo?.productType ?? p.tipoProducto ?? 'Indumentaria', etiquetas: [r.codigo, ...(tipo?.etiquetas ?? ROPA)],
+      gramos: tipo?.gramos ?? 400, precio, costo, variantes, precioEditable: true, origenPrecio: `el de «${p.titulo}»`,
+      referencia: { titulo: p.titulo, codigo: codigoOtro, base },
+    },
+  };
+}
+
+/** Falta escribir el color (Family con el remito solo): el nombre quedó igual al de referencia o al del otro color. */
+export function faltaColor(a: AltaFamily, titulo?: string): boolean {
+  if (!a.referencia) return false;
+  const t = norm(String(titulo ?? a.titulo).replace(/\s+/g, ' ').trim());
+  return !t || t === norm(a.referencia.base) || t === norm(a.referencia.titulo);
+}
+/** El costo que se va a usar: el escrito en la vista previa o el tomado; NaN = falta. */
+export function costoAlta(a: AltaFamily, escrito?: number): number {
+  if (a.referencia && escrito !== undefined && Number.isFinite(escrito) && escrito > 0) return Math.round(escrito * 100) / 100;
+  return a.costo;
+}
+
 /** La única variante cuyo SKU es justo el código (sin guiones ni signos: 5126-A80M = 5126'a80m); null si no hay una sola. */
 export function varianteDelCodigo(variantes: VarianteCarga[], codigo: string): VarianteCarga | null {
   // La O y el 0 cuentan igual (la foto lee «58008OXL» por 580080XL).
@@ -920,6 +1043,21 @@ export function planCargaFamily(r: ResultadoFamily, estado: EstadoCarga, cargas:
       if (ids.length === 1) return opciones[0].bloqueo ? bloqueado(opciones[0].bloqueo) : { ...base, estado: 'listo', motivo: '', opciones, talles };
       return { ...base, estado: 'elegir', motivo: `El código está en ${ids.length} productos de Shopify: elegí en cuál sumar el stock.`, opciones: [NO_CARGAR, ...opciones], talles };
     }
+    const hermanos = m.id === 'family' && !ren.descripcion.trim() ? estado.hermanos?.[ren.codigo] ?? [] : [];
+    if (hermanos.length && ren.talles.length) {
+      const ops = hermanos.map((h) => opcionHermano(ren, estado.productos[h.id], h.codigo)).filter((o): o is OpcionCarga => !!o);
+      const sirven = ops.filter((o) => !o.bloqueo);
+      // Varios colores con el mismo precio y costo: da lo mismo de cuál se toma.
+      const valores = new Set(sirven.map((o) => (o.accion?.tipo === 'alta' ? `${o.accion.precio}|${o.accion.costo}` : '')));
+      if (sirven.length > 1 && valores.size === 1) ops.splice(0, ops.length, sirven[0]);
+      if (sirven.length >= 1 && ops.length === 1) {
+        return { ...base, estado: 'listo', motivo: 'No hay planilla: el precio y el costo salen del mismo modelo en otro color. Escribí el color en el nombre (el remito no lo dice).', opciones: ops, talles };
+      }
+      if (sirven.length) {
+        return { ...base, estado: 'elegir', motivo: `No hay planilla y este código es nuevo. Hay ${ops.length} colores del mismo modelo con precios distintos: elegí de cuál tomar el precio y el costo.`, opciones: [NO_CARGAR, ...ops], talles };
+      }
+      if (ops.length) return bloqueado(ops.map((o) => `${o.etiqueta}: ${o.bloqueo}`).join(' · '));
+    }
     const alta = m.alta(ren);
     const parecidos = m.consultaNombre ? candidatosPorNombre(ren.descripcion, estado.familia).slice(0, 4) : [];
     if (parecidos.length) {
@@ -961,7 +1099,7 @@ function tallesEditables(ren: RenglonFamily, escritas?: Record<string, number>):
  * Elección de la usuaria por artículo: qué opción y, si se crea, con qué título y precio. `fotos`: las del producto
  * nuevo; `fotosColor`: Target por colores, las de cada color nuevo (por claveColorFoto).
  */
-export type EleccionesCarga = Record<string, { clave: string; titulo?: string; precio?: number; fotos?: FotoProducto[]; fotosColor?: Record<string, FotoProducto[]> }>;
+export type EleccionesCarga = Record<string, { clave: string; titulo?: string; precio?: number; costo?: number; fotos?: FotoProducto[]; fotosColor?: Record<string, FotoProducto[]> }>;
 
 const urlsFotos = (xs?: FotoProducto[]) => (xs ?? []).map((f) => f.url).filter(Boolean);
 
@@ -1023,7 +1161,11 @@ export function accionesElegidas(plan: PlanCarga, elecciones: EleccionesCarga): 
       // Sin foto, un producto nuevo no se crea (4-dic-2026, gax).
       const fotos = urlsFotos(elecciones[it.codigo]?.fotos);
       if (!fotos.length) continue;
-      accion = { ...accion, titulo: titulo || accion.titulo, precio: elegido, fotos };
+      // Family con el remito solo: sin el color en el nombre o sin costo, no se crea.
+      if (faltaColor(accion, titulo)) continue;
+      const costo = costoAlta(accion, elecciones[it.codigo]?.costo);
+      if (!(costo > 0) || costo >= elegido) continue;
+      accion = { ...accion, titulo: titulo || accion.titulo, precio: elegido, costo, fotos };
     }
     out.push({ codigo: it.codigo, firma: it.firma, accion });
   }
