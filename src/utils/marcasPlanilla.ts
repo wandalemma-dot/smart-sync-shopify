@@ -31,6 +31,8 @@ export interface MarcasNota {
   facturas: string[];
   /** Por artículo: cuánto se pidió y cuánto llegó, y si es calzado o indumentaria. */
   codigos: ArticuloNota[];
+  /** Pedido especial de iD (24-dic-2026): llega en varias entregas, lo que falta sigue pendiente. */
+  especial?: boolean;
 }
 export type TipoArticulo = 'calzado' | 'indumentaria';
 export interface ArticuloNota { codigo: string; descripcion: string; tipo: TipoArticulo; pedido: number; llegaron: number }
@@ -172,6 +174,7 @@ export function marcasDeNota(res: ResultadoGeneral, hastaFactura: string | null,
     completa: codigos.every((c) => c.llegaron >= c.pedido),
     facturas,
     codigos,
+    ...(porId.get(pedidoId)?.especial ? { especial: true } : {}),
   };
 }
 
@@ -231,7 +234,7 @@ export function consejoNota(m: MarcasNota, opts: {
   }).filter((x) => x.estado !== 'no');
   // iD prepara cada nota completa, con el calzado y la ropa por separado: si de un tipo llegó una parte, lo que
   // falta de ese tipo no va a entrar. Un tipo del que no llegó nada todavía puede venir en otra entrega.
-  const noEntro = opts.completoPorTipo ? noEntroDe(m, new Set(tipos.filter((x) => x.estado === 'parte').map((x) => x.t))) : [];
+  const noEntro = opts.completoPorTipo && !m.especial ? noEntroDe(m, new Set(tipos.filter((x) => x.estado === 'parte').map((x) => x.t))) : [];
   const uNo = noEntro.reduce((s, x) => s + x.unidades, 0);
   const avisoNo = uNo ? ` ⛔ No entraron ${uNo} u. (${[...new Set(noEntro.map((x) => x.codigo))].join(', ')}): iD no las mandó y no van a venir.` : '';
   if (noEntro.length && tipos.every((x) => x.estado !== 'nada')) {

@@ -87,6 +87,11 @@ export interface Pedido {
    * no se elige sola para ninguna entrega abierta, aunque la factura sea de antes. Las cargadas y cerradas no cambian.
    */
   archivada?: boolean;
+  /**
+   * Pedido especial de iD («VISUAL STOCK», 24-dic-2026): iD lo manda en varias entregas, así que lo que falta
+   * sigue pendiente (no se da por «no entró» como en una nota común).
+   */
+  especial?: boolean;
   /** Copias de la planilla en Trello (la original y las que se subieron marcadas), la más nueva al final. */
   copias?: CopiaPlanilla[];
   /** Versión del lector con que se leyó (5 = ya lee el verde). */
@@ -449,6 +454,12 @@ function porCodigo(pedidos: Pedido[]): Map<string, LineaCodigo[]> {
  *   7. la más vieja (el proveedor entrega primero lo más viejo).
  * Se sigue hasta cubrir todo o hasta que ninguna nota tenga saldo de lo que falta. Las demás notas no se tocan.
  */
+/**
+ * Un pedido especial de iD (25% o 30%, 24-dic-2026) solo se descuenta de renglones facturados con ese descuento: las
+ * facturas comunes (10%) traen a veces el mismo artículo de otra nota y se comerían las unidades del especial.
+ */
+const otroDescuento = (g: LineaCodigo, bonificacion: number) => !!g.pedido.especial && Math.abs((g.descuento || 0) - (bonificacion || 0)) > 0.5;
+
 function elegirNotas(f: Factura, mapa: Map<string, LineaCodigo[]>, manual: string[], fechaPedido: Map<string, string>, abierta = false): string[] {
   const falta = new Map<string, number>();
   const precio = new Map<string, RenglonFactura>();
@@ -458,11 +469,13 @@ function elegirNotas(f: Factura, mapa: Map<string, LineaCodigo[]>, manual: strin
     if (!precio.has(k)) precio.set(k, r);
   }
   const saldo = new Map<string, Map<string, number>>(); // nota → código de la factura → unidades libres
+  const especiales = new Set<string>(); // pedidos especiales con el descuento de la factura: van antes que las notas comunes
   const mismoPrecio = new Map<string, number>(); // nota → artículos con la lista y bonificación de la factura
   for (const cod of falta.keys()) {
     for (const g of mapa.get(cod) ?? []) {
       const libre = libreDe(g, f.fecha);
-      if (libre <= 0 || !(manual.includes(g.pedido.id) || notaDisponible(g.pedido, f.fecha, abierta))) continue;
+      if (libre <= 0 || !(manual.includes(g.pedido.id) || (notaDisponible(g.pedido, f.fecha, abierta) && !otroDescuento(g, precio.get(cod)!.bonificacion)))) continue;
+      if (g.pedido.especial) especiales.add(g.pedido.id);
       if (!saldo.has(g.pedido.id)) saldo.set(g.pedido.id, new Map());
       const m = saldo.get(g.pedido.id)!;
       m.set(cod, (m.get(cod) ?? 0) + libre);
@@ -479,8 +492,8 @@ function elegirNotas(f: Factura, mapa: Map<string, LineaCodigo[]>, manual: strin
     for (const [cod, libre] of saldo.get(id) ?? []) falta.set(cod, Math.max(0, (falta.get(cod) ?? 0) - libre));
   };
   for (const id of manual) if (!orden.includes(id)) tomar(id);
-  type Candidata = { id: string; antes: boolean; completos: number; unidades: number; codigos: number; afinidad: number; precio: number; fecha: string };
-  const mejorQue = (x: Candidata, y: Candidata) => (Number(x.antes) - Number(y.antes) || x.completos - y.completos || x.unidades - y.unidades
+  type Candidata = { id: string; especial: boolean; antes: boolean; completos: number; unidades: number; codigos: number; afinidad: number; precio: number; fecha: string };
+  const mejorQue = (x: Candidata, y: Candidata) => (Number(x.antes) - Number(y.antes) || Number(x.especial) - Number(y.especial) || x.completos - y.completos || x.unidades - y.unidades
     || x.codigos - y.codigos || x.afinidad - y.afinidad || x.precio - y.precio || y.fecha.localeCompare(x.fecha) || y.id.localeCompare(x.id)) > 0;
   for (;;) {
     let mejor: Candidata | null = null;
@@ -494,7 +507,7 @@ function elegirNotas(f: Factura, mapa: Map<string, LineaCodigo[]>, manual: strin
       }
       if (!codigos) continue;
       const fecha = fechaPedido.get(id) ?? '';
-      const x: Candidata = { id, antes: !f.fecha || fecha <= f.fecha, completos, unidades, codigos, afinidad: m.size, precio: mismoPrecio.get(id) ?? 0, fecha };
+      const x: Candidata = { id, especial: especiales.has(id), antes: !f.fecha || fecha <= f.fecha, completos, unidades, codigos, afinidad: m.size, precio: mismoPrecio.get(id) ?? 0, fecha };
       if (!mejor || mejorQue(x, mejor)) mejor = x;
     }
     if (!mejor) break;
@@ -791,7 +804,7 @@ export function analizarFacturas(
       // Primero las notas elegidas, en su orden; las demás (sin saldo que haga falta) al final.
       // Las notas cuya tarjeta salió de las listas de pendientes no cuentan (salvo tildadas a mano).
       const pos = (id: string) => { const i = orden.indexOf(id); return i < 0 ? orden.length : i; };
-      const grupos = (mapa.get(cod) ?? []).filter((g) => manual.includes(g.pedido.id) || notaDisponible(g.pedido, f.fecha, abierta)).sort((a, b) =>
+      const grupos = (mapa.get(cod) ?? []).filter((g) => manual.includes(g.pedido.id) || (notaDisponible(g.pedido, f.fecha, abierta) && !otroDescuento(g, r.bonificacion))).sort((a, b) =>
         pos(a.pedido.id) - pos(b.pedido.id) || a.pedido.fecha.localeCompare(b.pedido.fecha));
       const antes = new Map(grupos.map((g) => [g, g.facturado]));
       let resto = r.cantidad;
@@ -945,6 +958,12 @@ export function analizarFacturas(
       criticas++;
       motivos.push(`FACTURADO SIN PEDIR: ${sinPedir.map((r) => `${r.codigo} (${r.sinPedir})`).join(', ')}: ${fmt(totalSinPedirNeto)} neto, ${fmt(totalSinPedirConImpuestos)} con impuestos.`);
       if (codigosSinNota.length) motivos.push(`${codigosSinNota.join(', ')} no figura en ninguna nota de pedido pendiente: ¿falta cargar un pedido?`);
+    }
+    // Está en un pedido especial, pero lo facturaron con otro descuento: se avisa, no se descuenta solo.
+    for (const r of sinPedir) {
+      const bonif = f.renglones.find((x) => normCodigo(x.codigo) === r.codigo)?.bonificacion ?? 0;
+      const g = (mapa.get(r.codigo) ?? []).find((x) => otroDescuento(x, bonif) && notaDisponible(x.pedido, f.fecha, abierta) && libreDe(x, f.fecha) > 0);
+      if (g) motivos.push(`DESCUENTO: ${r.codigo} está en el pedido especial «${g.pedido.nombre}» con ${g.descuento}% y lo facturaron con ${bonif}%. Si es de ese pedido, tildá la nota a mano.`);
     }
     const dobles = renglones.filter((r) => r.posibleDobleCobro);
     if (dobles.length) {

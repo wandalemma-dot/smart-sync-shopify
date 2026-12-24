@@ -37,7 +37,11 @@ export interface LecturaPedido { pedido: Pedido; avisos: string[] }
  * verdes: referencias A1 de la hoja; origen: fila/columna donde empieza la hoja leída
  * (las filas de sheet_to_json arrancan ahí); fecha: la de la copia de la planilla.
  */
-export interface HojaMarcada { verdes: Set<string>; origen?: { r: number; c: number }; fecha: string }
+export interface HojaMarcada {
+  verdes: Set<string>; origen?: { r: number; c: number }; fecha: string;
+  /** Columnas ocultas de la hoja (índice de las filas leídas). Solo se sabe si el Excel se leyó con estilos. */
+  ocultas?: Set<number>;
+}
 
 /** Referencia A1 de una celda (fila y columna desde 0). */
 export function a1(r: number, c: number): string {
@@ -261,6 +265,83 @@ export function notaSinTallesGB<T extends Pedido>(p: T): T {
   return { ...p, lineas: [...porCodigo.values()] };
 }
 
+// ---------------------------------------------------------------------------
+// «VISUAL STOCK» de iD (18-dic-2026, gax: «va a entrar esto… que la app después lea estos Excel»).
+// Propuestas de stock de iD a ELEVE, una hoja por familia: «LE COQ - VISUAL STOCK FTW», «CONVERSE - VISUAL STOCK
+// FTW / APP / ACC». Encabezado: SKU | DESCRIPCION | … | TOTAL | TOTAL DISPONIBLE | D.040 … | TOTAL RESERVADO |
+// COMENTARIOS | $WLS (o PRECIO WSL) | $RP (o RETAIL / PRECIO RETAIL) | ELEVE.
+// - Lo pedido son las columnas de talle «D.xxx» (sin la «D.»): «TOTAL DISPONIBLE» es el stock de iD.
+// - Las columnas OCULTAS no cuentan. En la planilla de accesorios los talles (D.TU, D.1, D.2) están ocultos y traen
+//   el stock; lo pedido es «TOTAL» (sin talle: TU). Si no se sabe qué está oculto (Excel grande bajado sin estilos),
+//   se reconoce igual: «TOTAL DISPONIBLE» vacío en todas las filas.
+// - Precio: $WLS es la lista; ELEVE es el precio para nosotros (lista − 25% calzado, − 30% ropa y accesorios).
+//   La bonificación se calcula de los dos, artículo por artículo.
+// ---------------------------------------------------------------------------
+const encVisual = (f: unknown[] | undefined) => (f || []).map((x) => sinAcento(x));
+export const esVisualStockId = (filas: unknown[][]) => filas.some((f) => {
+  const h = encVisual(f);
+  return h.includes('sku') && h.includes('total disponible') && h.some((x) => /^d\.\S+$/.test(x));
+});
+
+export function leerVisualStockId(filas: unknown[][], id: string, nombre: string, fecha: string, hoja?: HojaMarcada): LecturaPedido & { nroProveedor: string; fechaArchivo: string } {
+  const avisos: string[] = [];
+  const iEnc = filas.findIndex((f) => { const h = encVisual(f); return h.includes('sku') && h.includes('total disponible'); });
+  if (iEnc < 0) throw new Error(`${nombre}: no encontré «SKU» y «TOTAL DISPONIBLE».`);
+  const crudo = (filas[iEnc] || []).map((x) => String(x ?? '').trim());
+  const enc = crudo.map(sinAcento);
+  const col = (re: RegExp) => enc.findIndex((x) => re.test(x));
+  const cSku = col(/^sku$/), cDesc = col(/^descripcion/), cTot = col(/^total$/), cDisp = col(/^total disponible$/);
+  const cWls = col(/^(\$ ?wls|\$ ?wsl|precio wsl|precio wls|wls|wsl)$/), cEleve = col(/^eleve$/);
+  const oculta = (c: number) => !!hoja?.ocultas?.has(c);
+  const talles: { col: number; talle: string }[] = [];
+  enc.forEach((h, c) => {
+    const m = /^d\.(\S+)$/.exec(h);
+    if (m && RE_TALLE_COL.test(m[1]) && !oculta(c)) talles.push({ col: c, talle: m[1].toUpperCase() });
+  });
+  const datos = filas.slice(iEnc + 1).map((f, k) => ({ f: f || [], i: iEnc + 1 + k })).filter(({ f }) => String(f[cSku] ?? '').trim());
+  // Accesorios: los talles están ocultos (o «TOTAL DISPONIBLE» vacío en todas las filas) → lo pedido es «TOTAL».
+  const sinDisponible = cDisp >= 0 && datos.length > 0 && datos.every(({ f }) => String(f[cDisp] ?? '').trim() === '');
+  const porTotal = cTot >= 0 && !oculta(cTot) && (!talles.length || sinDisponible);
+  if (!porTotal && !talles.length) throw new Error(`${nombre}: no encontré columnas de talle «D.…» visibles.`);
+  if (cWls < 0) avisos.push(`${nombre}: no encontré el precio de lista ($WLS): no se puede controlar el precio.`);
+  const lineas: LineaPedido[] = [];
+  for (const { f, i } of datos) {
+    const codigo = String(f[cSku] ?? '').trim().toUpperCase();
+    const desc = cDesc >= 0 ? String(f[cDesc] ?? '').trim() : '';
+    const lista = cWls >= 0 ? Math.round(numero(f[cWls]) * 100) / 100 : NaN;
+    const neto = cEleve >= 0 ? numero(f[cEleve]) : NaN;
+    // Bonificación = 1 − ELEVE / lista, a dos decimales (25 o 30).
+    const bonif = lista > 0 && neto > 0 && neto <= lista ? Math.round((1 - neto / lista) * 10000) / 100 : 0;
+    const verde = (c: number) => !!hoja && c >= 0 && hoja.verdes.has(refDe(hoja, i, c));
+    const base = { codigo, descripcion: desc, unidadesPorUdm: 1, precioLista: lista > 0 ? lista : 0, descuento: bonif };
+    let suma = 0;
+    if (porTotal) {
+      const cant = numero(f[cTot]);
+      if (!(cant > 0)) continue;
+      if (!Number.isInteger(cant)) avisos.push(`Fila ${i + 1} (${codigo}): cantidad no entera (${cant}).`);
+      suma = cant;
+      lineas.push({ ...base, sku: `${codigo}-TU`, talle: 'TU', cantidad: cant, celda: refDe(hoja, i, cTot),
+        ...(verde(cTot) || verde(cSku) ? { entregado: cant, entregadoDesde: hoja!.fecha } : {}) });
+    } else {
+      const tallesVerdes = talles.some((t) => numero(f[t.col]) > 0 && verde(t.col));
+      const filaVerde = !tallesVerdes && verde(cSku);
+      for (const t of talles) {
+        const cant = numero(f[t.col]);
+        if (!(cant > 0)) continue;
+        if (!Number.isInteger(cant)) avisos.push(`Fila ${i + 1} (${codigo}): cantidad no entera en talle ${t.talle}.`);
+        suma += cant;
+        lineas.push({ ...base, sku: `${codigo}-${t.talle}`, talle: t.talle, cantidad: cant, celda: refDe(hoja, i, t.col),
+          ...(filaVerde || verde(t.col) ? { entregado: cant, entregadoDesde: hoja!.fecha } : {}) });
+      }
+    }
+    if (suma > 0 && !(lista > 0)) avisos.push(`Fila ${i + 1} (${codigo}): sin precio de lista ($WLS), no se puede controlar el precio.`);
+    if (suma > 0 && lista > 0 && !(neto > 0)) avisos.push(`Fila ${i + 1} (${codigo}): sin precio ELEVE, se toma la lista sin bonificación.`);
+  }
+  if (!lineas.length) avisos.push(`${nombre}: no tiene cantidades pedidas.`);
+  // especial: solo se descuenta de lo facturado con ese descuento y lo que falta queda pendiente (controlFacturas.ts).
+  return { pedido: { id, nombre, fecha, lineas, especial: true }, avisos, nroProveedor: '', fechaArchivo: '' };
+}
+
 /** Elige el lector según los encabezados: Distrinando (SKU / Modelo color / Pedido), Grupo Blanco (CODIGO ART) o iD (Código + talles). */
 export function leerPedidoAuto(filas: unknown[][], id: string, nombre: string, fecha: string, hoja?: HojaMarcada): LecturaPedido & { nroProveedor: string; fechaArchivo: string; proveedor: 'distrinando' | 'id' | 'grupoblanco' } {
   if (esPedidoGrupoBlanco(filas)) return { ...leerPedidoGrupoBlanco(filas, id, nombre, fecha, hoja), proveedor: 'grupoblanco' };
@@ -269,6 +350,7 @@ export function leerPedidoAuto(filas: unknown[][], id: string, nombre: string, f
     return h.includes('pedido') && h.includes('sku') && (h.includes('modelo color') || h.includes('modelo-color'));
   });
   if (esDistri) return { ...leerPedidoExcel(filas, id, nombre, fecha, hoja), nroProveedor: '', fechaArchivo: '', proveedor: 'distrinando' };
+  if (esVisualStockId(filas)) return { ...leerVisualStockId(filas, id, nombre, fecha, hoja), proveedor: 'id' };
   return { ...leerPedidoId(filas, id, nombre, fecha, hoja), proveedor: 'id' };
 }
 

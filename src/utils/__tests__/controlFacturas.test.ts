@@ -699,3 +699,40 @@ describe('marcas «-1» a mano en el remito: salieron para órdenes y no se carg
     expect(compararRecepcion(r.checklist, rec).ok).toBe(true);
   });
 });
+
+describe('«VISUAL STOCK» de iD (18-dic-2026)', () => {
+  const enc = ['FOTO', 'SKU', 'DESCRIPCION', 'GENDER', 'TOTAL', 'TOTAL DISPONIBLE', 'D.040', 'D.041', 'D.042', 'TOTAL RESERVADO', 'COMENTARIOS', 'PRECIO WSL', 'PRECIO RETAIL', 'ELEVE'];
+  const filas = [
+    ['LE COQ - VISUAL STOCK FTW'], [],
+    [null, null, null, null, null, 'CURVA', '040', '041', '042'],
+    [null, null, null, 'TOTAL', '#REF!', '#REF!', 3, 2, 1],
+    enc,
+    [null, 1234567, 'MODELO UNO', 'UNISEX', '#REF!', 300, 2, 1, null, '#REF!', null, 40000, 79900, 30000],
+    [null, 'LFX0000001', 'MODELO DOS', 'WMN', '#REF!', 50, 1, 1, 1, '#REF!', 'cba', 50000, 99900, 37500],
+    [null, 'LFX0000002', 'SIN PEDIDO', 'WMN', '#REF!', 10, null, null, null, '#REF!', null, 50000, 99900, 37500],
+  ];
+  it('lee los talles «D.xxx» como lo pedido, con la bonificación de ELEVE', () => {
+    const r = leerPedidoAuto(filas, 'p', 'le coq', '2026-12-18');
+    expect(r.proveedor).toBe('id');
+    expect(r.pedido.lineas.map((l) => `${l.codigo}:${l.talle}:${l.cantidad}`)).toEqual(['1234567:040:2', '1234567:041:1', 'LFX0000001:040:1', 'LFX0000001:041:1', 'LFX0000001:042:1']);
+    expect(r.pedido.lineas[0]).toMatchObject({ precioLista: 40000, descuento: 25, sku: '1234567-040' });
+    expect(r.pedido.lineas.reduce((s, l) => s + l.cantidad, 0)).toBe(6);
+    expect(r.avisos).toEqual([]);
+  });
+  it('accesorios: talles ocultos (stock) → lo pedido es TOTAL, talle TU', () => {
+    const acc = [
+      ['CONVERSE - VISUAL STOCK ACC'],
+      ['FOTO', 'SKU', 'DESCRIPCION', 'CATEGORY', 'TOTAL', 'TOTAL DISPONIBLE', 'D.TU', 'D.1', 'TOTAL RESERVADO', '$WLS', '$RP', 'ELEVE'],
+      [null, '10000001A01', 'BUCKET HAT', 'CAP', 3, null, 456, 0, 0, 20000, 39900, 14000],
+      [null, '10000002A01', 'BACKPACK', 'BAG', 10, null, 59, 0, 0, 40000, 79900, 28000],
+    ];
+    const conOcultas = leerPedidoAuto(acc, 'p', 'acc', '2026-12-18', { verdes: new Set(), fecha: '2026-12-18', ocultas: new Set([6, 7]) });
+    expect(conOcultas.pedido.lineas.map((l) => `${l.codigo}:${l.talle}:${l.cantidad}:${l.descuento}`)).toEqual(['10000001A01:TU:3:30', '10000002A01:TU:10:30']);
+    // Sin saber qué está oculto (Excel grande bajado sin estilos): «TOTAL DISPONIBLE» vacío → igual.
+    expect(leerPedidoAuto(acc, 'p', 'acc', '2026-12-18').pedido.lineas.map((l) => l.cantidad)).toEqual([3, 10]);
+  });
+  it('una columna de talle oculta no cuenta', () => {
+    const r = leerPedidoAuto(filas, 'p', 'le coq', '2026-12-18', { verdes: new Set(), fecha: '2026-12-18', ocultas: new Set([8]) });
+    expect(r.pedido.lineas.some((l) => l.talle === '042')).toBe(false);
+  });
+});
