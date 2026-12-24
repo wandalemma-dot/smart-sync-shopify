@@ -83,7 +83,7 @@ interface Datos {
   yaSumado?: Record<string, YaSumado>;
 }
 /** Versión del lector de Excel de Trello. Subirla cuando cambie: los descartados se revisan de nuevo. */
-const LECTOR_TRELLO = 7; // 7: 12-dic-2026, Distrinando con «Mayorista Unitario»; 4: 12-nov-2026, una copia en una tarjeta de pendientes de una nota cargada desde otra lista; 5: lee el verde; 6: talles de un dígito
+const LECTOR_TRELLO = 8; // 8: 24-dic-2026, pedidos especiales de iD («VISUAL STOCK»); 7: 12-dic-2026, Distrinando con «Mayorista Unitario»; 4: 12-nov-2026, una copia en una tarjeta de pendientes de una nota cargada desde otra lista; 5: lee el verde; 6: talles de un dígito
 /** Versión con que se leyó una nota: desde la 5 guarda las celdas y lo pintado en verde. */
 const LECTOR_PLANILLA = 6; // 6: 19-nov-2026, lee los talles de un dígito (se suman los renglones que faltaban)
 const VACIO: Datos = { pedidos: [], facturas: [], asignaciones: {}, recepciones: {}, remitos: {}, config: {}, trelloVistos: {}, tarjetasTrello: {}, listasTrello: [] };
@@ -534,6 +534,8 @@ export default function ControlFacturas() {
       }
       r = auto;
     }
+    // Una tarjeta de pedido especial trae varios Excel sin número: el nombre del archivo los distingue.
+    if (r.pedido.especial && extra.nombre) r.pedido.nombre = `${extra.nombre} - ${archivo.replace(/\.[^.]+$/, '')}`;
     if (!r.pedido.lineas.length) return { mensajes: [`${archivo}: no tiene cantidades pedidas.`], descartado: 'no tiene cantidades pedidas' };
     // iD trae la fecha de la nota en la fila 1; si no, la que se eligió (o la de la tarjeta).
     const fechaNota = r.pedido.fecha;

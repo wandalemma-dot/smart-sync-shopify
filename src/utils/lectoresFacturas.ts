@@ -187,6 +187,63 @@ export function leerPedidoId(filas: unknown[][], id: string, nombre: string, fec
 }
 
 // ---------------------------------------------------------------------------
+// PEDIDO ESPECIAL de iD («VISUAL STOCK», 24-dic-2026): los Excel de propuesta que arma iD (tarjeta «ID»: calzado,
+// ropa y accesorios Converse, calzado Le Coq). Encabezado: SKU | DESCRIPCION | … | D.055, D.S, D.TU… (lo pedido por
+// talle) | $WLS o PRECIO WSL (lista) | ELEVE (precio con el descuento especial, 25% o 30%).
+// «TOTAL» y «TOTAL DISPONIBLE» son del stock de iD, no del pedido: no se usan. Comprobado con la factura
+// 0011-00140559: 10026020A01 dice TOTAL 10 y D.TU 57, y facturaron 57.
+// ---------------------------------------------------------------------------
+const RE_TALLE_ESPECIAL = /^d\.\s*(\S+)$/i;
+const esEncabezadoEspecial = (f: unknown[]) => {
+  const h = (f || []).map(sinAcento);
+  return h.includes('sku') && h.some((x) => { const m = RE_TALLE_ESPECIAL.exec(x); return !!m && RE_TALLE_COL.test(m[1]); });
+};
+export const esPedidoEspecialId = (filas: unknown[][]) => filas.some(esEncabezadoEspecial);
+
+export function leerPedidoEspecialId(filas: unknown[][], id: string, nombre: string, fecha: string, hoja?: HojaMarcada): LecturaPedido & { nroProveedor: string; fechaArchivo: string } {
+  const avisos: string[] = [];
+  const iEnc = filas.findIndex(esEncabezadoEspecial);
+  if (iEnc < 0) throw new Error(`${nombre}: no encontré «SKU» y las columnas de talle «D.…».`);
+  const crudo = Array.from(filas[iEnc], (x) => String(x ?? '').trim());
+  const enc = crudo.map(sinAcento);
+  const cCod = enc.indexOf('sku');
+  const cDesc = enc.findIndex((h) => h.startsWith('descripcion'));
+  const cLista = enc.findIndex((h) => /^(\$ ?wls|\$ ?wsl|precio wsl|precio wls)$/.test(h));
+  const cNeto = enc.indexOf('eleve');
+  if (cLista < 0) throw new Error(`${nombre}: falta la columna «$WLS» o «PRECIO WSL» (precio de lista).`);
+  const talles = crudo.flatMap((h, col) => {
+    const m = RE_TALLE_ESPECIAL.exec(h);
+    return m && RE_TALLE_COL.test(m[1]) ? [{ col, talle: m[1].toUpperCase() }] : [];
+  });
+  const lineas: LineaPedido[] = [];
+  for (let i = iEnc + 1; i < filas.length; i++) {
+    const f = filas[i] || [];
+    const codigo = String(f[cCod] ?? '').trim().toUpperCase();
+    if (!codigo || /^total/i.test(codigo)) continue;
+    const lista = Math.round(numero(f[cLista]) * 100) / 100;
+    const neto = cNeto >= 0 ? numero(f[cNeto]) : NaN;
+    const conPrecio = lista > 0;
+    const descuento = conPrecio && neto > 0 && neto <= lista ? Math.round((1 - neto / lista) * 10000) / 100 : 0;
+    const verde = (c: number) => !!hoja && c >= 0 && hoja.verdes.has(refDe(hoja, i, c));
+    const pedidos = talles.map((t) => ({ ...t, cantidad: numero(f[t.col]) })).filter((t) => t.cantidad > 0);
+    if (!pedidos.length) continue;
+    if (!conPrecio) avisos.push(`Fila ${i + 1} (${codigo}): sin precio de lista, no se puede controlar el precio.`);
+    else if (!(neto > 0 && neto <= lista)) avisos.push(`Fila ${i + 1} (${codigo}): sin precio en «ELEVE», no sé qué descuento lleva.`);
+    const filaVerde = !pedidos.some((t) => verde(t.col)) && verde(cCod);
+    for (const t of pedidos) {
+      if (!Number.isInteger(t.cantidad)) avisos.push(`Fila ${i + 1} (${codigo}): cantidad no entera en talle ${t.talle}.`);
+      lineas.push({
+        sku: `${codigo}-${t.talle}`, codigo, descripcion: cDesc >= 0 ? String(f[cDesc] ?? '').replace(/\s+/g, ' ').trim() : '', talle: t.talle,
+        unidadesPorUdm: 1, precioLista: conPrecio ? lista : 0, descuento, cantidad: t.cantidad, celda: refDe(hoja, i, t.col),
+        ...(filaVerde || verde(t.col) ? { entregado: t.cantidad, entregadoDesde: hoja!.fecha } : {}),
+      });
+    }
+  }
+  if (!lineas.length) avisos.push(`${nombre}: no tiene cantidades pedidas.`);
+  return { pedido: { id, nombre, fecha, lineas, especial: true }, avisos, nroProveedor: '', fechaArchivo: '' };
+}
+
+// ---------------------------------------------------------------------------
 // GRUPO BLANCO (Timberland, 16-dic-2026): nota de pedido de temporada («Calzados VLP»).
 // Encabezado: CODIGO ART | DESCRIPCION | COLOR | PEDIDO (módulos) | PARES X MOD | TOTAL PARES | $MAYORISTA.
 // Cada modelo ocupa dos filas (producto …0010 y …0020); solo la primera trae el pedido. La nota pide MÓDULOS, no
@@ -261,9 +318,10 @@ export function notaSinTallesGB<T extends Pedido>(p: T): T {
   return { ...p, lineas: [...porCodigo.values()] };
 }
 
-/** Elige el lector según los encabezados: Distrinando (SKU / Modelo color / Pedido), Grupo Blanco (CODIGO ART) o iD (Código + talles). */
+/** Elige el lector según los encabezados: Distrinando (SKU / Modelo color / Pedido), Grupo Blanco (CODIGO ART), pedido especial de iD (SKU + D.talle) o iD (Código + talles). */
 export function leerPedidoAuto(filas: unknown[][], id: string, nombre: string, fecha: string, hoja?: HojaMarcada): LecturaPedido & { nroProveedor: string; fechaArchivo: string; proveedor: 'distrinando' | 'id' | 'grupoblanco' } {
   if (esPedidoGrupoBlanco(filas)) return { ...leerPedidoGrupoBlanco(filas, id, nombre, fecha, hoja), proveedor: 'grupoblanco' };
+  if (esPedidoEspecialId(filas)) return { ...leerPedidoEspecialId(filas, id, nombre, fecha, hoja), proveedor: 'id' };
   const esDistri = filas.some((f) => {
     const h = (f || []).map(sinAcento);
     return h.includes('pedido') && h.includes('sku') && (h.includes('modelo color') || h.includes('modelo-color'));

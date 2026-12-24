@@ -71,6 +71,7 @@ export function limpiarPedido(p) {
       ...(RE_CELDA.test(String(l?.celdaTotal ?? '')) ? { celdaTotal: String(l.celdaTotal) } : {}),
       ...(Number(l?.entregado) > 0 ? { entregado: num(l.entregado), entregadoDesde: fecha(l?.entregadoDesde) } : {}),
     })),
+    ...(p?.especial === true ? { especial: true } : {}),
     ...(Number.isInteger(p?.lector) && p.lector > 0 && p.lector < 1000 ? { lector: p.lector } : {}),
     ...(Array.isArray(p?.copias) ? { copias: lista(p.copias, 30).map(limpiarCopia) } : {}),
   };
