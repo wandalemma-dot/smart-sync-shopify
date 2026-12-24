@@ -24,13 +24,13 @@ const factura = (renglones: [string, number, number, number][]): Factura => ({
 } as unknown as Factura);
 
 describe('pedido especial de iD (VISUAL STOCK)', () => {
-  it('toma lo pedido de las columnas D.talle, no de TOTAL ni TOTAL DISPONIBLE, y el descuento de ELEVE', () => {
+  it('accesorios: lo pedido es TOTAL (D.TU es stock de iD, oculto), con el descuento de ELEVE', () => {
     const r = leerPedidoAuto(ACC, 'p', 'ID - acc converse', '2026-12-18');
     expect(r.proveedor).toBe('id');
     expect(r.avisos).toEqual([]);
     expect(r.pedido.especial).toBe(true);
     expect(r.pedido.lineas.map((l) => [l.sku, l.cantidad, l.precioLista, l.descuento])).toEqual([
-      ['10026020A01-TU', 57, 53422.46, 30], ['P1608701-TU', 12, 25347.59, 30]]);
+      ['10026020A01-TU', 10, 53422.46, 30], ['P1608701-TU', 18, 25347.59, 30]]);
   });
   it('calzado: talle como en las notas de iD (044), 25% y filas con #REF!', () => {
     const r = leerPedidoAuto(FTW, 'p', 'le coq', '2026-12-18');
@@ -38,8 +38,8 @@ describe('pedido especial de iD (VISUAL STOCK)', () => {
   });
   it('la factura con el 30% coincide y lo que falta queda pendiente, no como «no entró»', () => {
     const nota = leerPedidoAuto(ACC, 'p', 'acc', '2026-12-18').pedido;
-    const remito = { numero: '1', fecha: '2026-12-22', renglones: [{ codigo: '10026020A01', cantidad: 57, talles: [{ talle: 'TU', cantidad: 57 }] }] } as Remito;
-    const res = analizarFacturas([nota], [factura([['10026020A01', 57, 53422.46, 30]])], {}, { F1: remito });
+    const remito = { numero: '1', fecha: '2026-12-22', renglones: [{ codigo: '10026020A01', cantidad: 6, talles: [{ talle: 'TU', cantidad: 6 }] }] } as Remito;
+    const res = analizarFacturas([nota], [factura([['10026020A01', 6, 53422.46, 30]])], {}, { F1: remito });
     const motivos = res.facturas[0].motivos.join(' ');
     expect(motivos).not.toMatch(/PRECIO|FACTURADO SIN PEDIR|NOTA FALTANTE/);
     const c = consejoNota(marcasDeNota(res, null, [nota], 'p'), { completoPorTipo: true });
@@ -49,9 +49,14 @@ describe('pedido especial de iD (VISUAL STOCK)', () => {
   it('una factura común (10%) no se come lo del pedido especial, y avisa si no está en otra nota', () => {
     const nota = leerPedidoAuto(ACC, 'p', 'ID - acc', '2026-12-18').pedido;
     const comun = { ...factura([['10026020A01', 2, 53422.46, 10]]), id: 'F0', fecha: '2026-12-21' };
-    const res = analizarFacturas([nota], [comun, factura([['10026020A01', 57, 53422.46, 30]])]);
+    const res = analizarFacturas([nota], [comun, factura([['10026020A01', 10, 53422.46, 30]])]);
     expect(res.facturas[0].renglones[0].sinPedir).toBe(2);
     expect(res.facturas[0].motivos.join(' ')).toMatch(/pedido especial «ID - acc» con 30% y lo facturaron con 10%/);
     expect(res.facturas[1].renglones[0]).toMatchObject({ sinPedir: 0, difPrecio: [] });
+  });
+  it('si mandan más de lo pedido, lo de más sale sin pedir (0011-00140559: 57 mochilas, pedidas 10)', () => {
+    const nota = leerPedidoAuto(ACC, 'p', 'ID - acc', '2026-12-18').pedido;
+    const res = analizarFacturas([nota], [factura([['10026020A01', 57, 53422.46, 30]])]);
+    expect(res.facturas[0].renglones[0].sinPedir).toBe(47);
   });
 });

@@ -160,7 +160,10 @@ function leerHoja(buf: ArrayBuffer, fecha: string, deTrello?: Pick<Bajado, 'verd
   // De Trello, los verdes vienen del original (la copia liviana de un Excel grande no trae colores).
   const verdes = deTrello && !deTrello.completo ? deTrello.verdes : celdasVerdes(ws);
   const origen = deTrello && !deTrello.completo ? deTrello.origen : { r: ini.r, c: ini.c };
-  return { filas, hoja: { verdes, origen, fecha } };
+  // Columnas ocultas (18-dic-2026, «VISUAL STOCK» de iD: en accesorios los talles ocultos traen el stock).
+  const ocultas = new Set<number>();
+  (ws['!cols'] || []).forEach((c, i) => { if (c?.hidden && i >= ini.c) ocultas.add(i - ini.c); });
+  return { filas, hoja: { verdes, origen, fecha, ...(ocultas.size ? { ocultas } : {}) } };
 }
 
 const SEMAFORO = {
