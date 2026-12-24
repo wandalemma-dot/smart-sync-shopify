@@ -14,8 +14,8 @@ import ControlFacturas from './ControlFacturas';
 
 
 // Pestañas escondidas por pedido de gax (7-dic-2026: «por el momento no la voy a usar»). El código sigue:
-// para volver a mostrarlas, sacarlas de esta lista.
-const PESTANAS_OCULTAS: readonly string[] = ['sync', 'pedido'];
+// para volver a mostrarlas, sacarlas de esta lista. «Sincronización» volvió el 24-dic-2026.
+const PESTANAS_OCULTAS: readonly string[] = ['pedido'];
 export default function App() {
   // Pestaña activa: sincronización (lo de siempre) o reposición (pedido a iD).
   const [tab, setTab] = useState<'sync' | 'pedido' | 'reposicion' | 'crear' | 'remitos'>('remitos');
