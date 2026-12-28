@@ -66,7 +66,7 @@ export function horaAr(iso: string): string {
 
 const fechaAr = (iso: string) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
 
-export const textoFactura = (proveedor: string, factura: string) => factura || (SIN_FACTURA.has(proveedor) ? `no tiene (${NOMBRE_PROVEEDOR[proveedor] ?? proveedor} no factura)` : 'sin número');
+export const textoFactura = (proveedor: string, factura: string) => factura || (SIN_FACTURA.has(proveedor) ? `no tiene (${NOMBRE_PROVEEDOR[proveedor] ?? proveedor} no factura)` : proveedor === 'id' ? 'sin factura (solo remito)' : 'sin número');
 export const textoTalles = (ts: EventoRegistro['talles']) => ts.map((t) => `${t.talle}:${t.cantidad}`).join(' ');
 
 /** Qué se hizo: [ícono, texto]. */

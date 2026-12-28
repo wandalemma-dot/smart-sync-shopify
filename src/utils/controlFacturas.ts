@@ -170,6 +170,13 @@ export interface Factura {
   notasCredito?: NotaCredito[];
   /** Puesto por `aplicarNotasCredito`: lo que decía la factura antes de descontar las notas de crédito. */
   sinNotas?: { subtotal: number; iva: number; total: number };
+  /**
+   * iD (27-dic-2026, gax: «que tome solo con el remito… el precio del pedido que está cargado en Trello»): entrega
+   * subida sin factura. Se guarda sin renglones: el control los arma con el remito y el precio de la nota.
+   */
+  soloRemito?: boolean;
+  /** La factura llegó después de cargar solo con el remito: precio de la nota con el que se cargó cada artículo. */
+  preciosNota?: { codigo: string; precioUnitario: number; bonificacion: number }[];
 }
 
 /** Renglón de una nota de crédito: como el de la factura, con los talles si se saben (curva de la fila). */
@@ -458,7 +465,7 @@ function porCodigo(pedidos: Pedido[]): Map<string, LineaCodigo[]> {
  * Un pedido especial de iD (25% o 30%, 24-dic-2026) solo se descuenta de renglones facturados con ese descuento: las
  * facturas comunes (10%) traen a veces el mismo artículo de otra nota y se comerían las unidades del especial.
  */
-const otroDescuento = (g: LineaCodigo, bonificacion: number) => !!g.pedido.especial && Math.abs((g.descuento || 0) - (bonificacion || 0)) > 0.5;
+const otroDescuento = (g: LineaCodigo, bonificacion: number, f?: Factura) => !f?.soloRemito && !!g.pedido.especial && Math.abs((g.descuento || 0) - (bonificacion || 0)) > 0.5;
 
 function elegirNotas(f: Factura, mapa: Map<string, LineaCodigo[]>, manual: string[], fechaPedido: Map<string, string>, abierta = false): string[] {
   const falta = new Map<string, number>();
@@ -474,8 +481,8 @@ function elegirNotas(f: Factura, mapa: Map<string, LineaCodigo[]>, manual: strin
   for (const cod of falta.keys()) {
     for (const g of mapa.get(cod) ?? []) {
       const libre = libreDe(g, f.fecha);
-      if (libre <= 0 || !(manual.includes(g.pedido.id) || (notaDisponible(g.pedido, f.fecha, abierta) && !otroDescuento(g, precio.get(cod)!.bonificacion)))) continue;
-      if (g.pedido.especial) especiales.add(g.pedido.id);
+      if (libre <= 0 || !(manual.includes(g.pedido.id) || (notaDisponible(g.pedido, f.fecha, abierta) && !otroDescuento(g, precio.get(cod)!.bonificacion, f)))) continue;
+      if (g.pedido.especial && !f.soloRemito) especiales.add(g.pedido.id);
       if (!saldo.has(g.pedido.id)) saldo.set(g.pedido.id, new Map());
       const m = saldo.get(g.pedido.id)!;
       m.set(cod, (m.get(cod) ?? 0) + libre);
@@ -744,6 +751,24 @@ function mismoNumero(a: string, b: string): boolean {
   return !A || !B || A.endsWith(B) || B.endsWith(A);
 }
 
+/** Los artículos de una entrega sin factura: lo que dice el remito, sumado por código (el precio lo pone la nota). */
+function renglonesDeRemito(rem: Remito | null): RenglonFactura[] {
+  const por = new Map<string, RenglonFactura>();
+  for (const x of rem?.renglones ?? []) {
+    const cantidad = Number(x.cantidad) || 0;
+    if (!(cantidad > 0)) continue;
+    const codigo = normCodigo(x.codigo);
+    const r = por.get(codigo) ?? { codigo, descripcion: '', precioUnitario: 0, bonificacion: 0, cantidad: 0, total: 0 };
+    r.cantidad += cantidad;
+    por.set(codigo, r);
+  }
+  return [...por.values()];
+}
+
+/** «Factura 0011-…» o, si se cargó solo con el remito, «Remito 0013-… (sin factura)». */
+export const nombreEntrega = (f: Pick<Factura, 'numero' | 'remito' | 'soloRemito'>): string =>
+  f.soloRemito ? `Remito ${f.remito || '(sin número)'} (sin factura)` : `Factura ${f.numero}`;
+
 const etiqueta = (x?: Pedido) => (x ? (x.nroProveedor ? `N° ${x.nroProveedor}` : x.nombre) : '');
 
 /**
@@ -759,14 +784,17 @@ export function analizarFacturas(
   /** Entregas abiertas (no cargadas y cerradas): para ellas no cuentan las notas de tarjetas archivadas. */
   abiertas: Set<string> = new Set(),
   /** precioInforma: iD factura al precio del día; lo más caro que la nota solo se informa (observación, sin reclamo). */
-  opciones: { precioInforma?: boolean } = {},
+  opciones: { precioInforma?: boolean; /** Códigos ya cargados de entregas sin factura: su escritura no cambia (las cargas se buscan por código). */ codigosCargados?: string[] } = {},
 ): ResultadoGeneral {
   // La O y el 0 se confunden (en el PDF, en la foto del remito o al tipear: CTN0225003O / CTN02250030).
   // Se comparan como iguales y se muestra la escritura de la factura (o, si no está, la del pedido).
   const escritura = new Map<string, string>();
   const anotar = (s: string) => { const k = claveCodigo(s); if (!escritura.has(k)) escritura.set(k, normCodigo(s)); };
+  for (const x of opciones.codigosCargados ?? []) anotar(x);
   for (const f of facturasIn) for (const r of f.renglones) anotar(r.codigo);
   for (const x of pedidosIn) for (const l of x.lineas) anotar(l.codigo);
+  // Sin factura manda la escritura de la nota; la del remito (leída de una foto), solo si no está en ninguna.
+  for (const f of facturasIn) if (f.soloRemito) for (const x of remitosIn?.[f.id]?.renglones ?? []) anotar(x.codigo);
   const canon = (s: string) => escritura.get(claveCodigo(s)) ?? normCodigo(s);
   // Notas de crédito (Grupo Blanco): la factura y el remito quedan con lo que de verdad se cobra y llegó.
   ({ facturas: facturasIn, remitos: remitosIn } = aplicarNotasCredito(facturasIn, remitosIn));
@@ -787,7 +815,12 @@ export function analizarFacturas(
   }
   const resultados: ResultadoFactura[] = [];
 
-  for (const f of ordenarPorFecha(facturas)) {
+  for (const guardada of ordenarPorFecha(facturas)) {
+    const solo = !!guardada.soloRemito;
+    const rem = remitos && remitos[guardada.id] ? ajustarRemito(remitos[guardada.id]!, guardada, pedidos) : null;
+    // Sin factura: los renglones salen del remito; precio, bonificación y nombre se completan abajo con la nota.
+    const f: Factura = solo ? { ...guardada, remito: rem?.numero || guardada.remito, renglones: renglonesDeRemito(rem) } : guardada;
+    const dosPrecios: string[] = []; // sin factura: artículos que están en dos notas con precio distinto
     // 1. Notas de esta factura: las que eligió la usuaria y, después, las que mejor la explican
     //    (elegirNotas). El pedido principal es la primera.
     const manual = asignacionManual[f.id] ?? [];
@@ -804,7 +837,7 @@ export function analizarFacturas(
       // Primero las notas elegidas, en su orden; las demás (sin saldo que haga falta) al final.
       // Las notas cuya tarjeta salió de las listas de pendientes no cuentan (salvo tildadas a mano).
       const pos = (id: string) => { const i = orden.indexOf(id); return i < 0 ? orden.length : i; };
-      const grupos = (mapa.get(cod) ?? []).filter((g) => manual.includes(g.pedido.id) || (notaDisponible(g.pedido, f.fecha, abierta) && !otroDescuento(g, r.bonificacion))).sort((a, b) =>
+      const grupos = (mapa.get(cod) ?? []).filter((g) => manual.includes(g.pedido.id) || (notaDisponible(g.pedido, f.fecha, abierta) && !otroDescuento(g, r.bonificacion, f))).sort((a, b) =>
         pos(a.pedido.id) - pos(b.pedido.id) || a.pedido.fecha.localeCompare(b.pedido.fecha));
       const antes = new Map(grupos.map((g) => [g, g.facturado]));
       let resto = r.cantidad;
@@ -832,6 +865,7 @@ export function analizarFacturas(
           if (principal && g.pedido.id !== principal && !elegido && !otraNota.includes(g.pedido.id)) otraNota.push(g.pedido.id);
         }
         asignaciones.push({ pedidoId: g.pedido.id, cantidad: toma, adelanto });
+        if (solo) continue; // el precio ES el de la nota: no hay con qué compararlo
         // Target (soloNeto): solo cuenta si el neto de la factura es MÁS CARO que el de la nota.
         if (f.soloNeto ? c(neto(r.precioUnitario, r.bonificacion)) > c(neto(g.precioLista, g.descuento)) + TOL_PRECIO
           : Math.abs(c(r.precioUnitario) - c(g.precioLista)) > TOL_PRECIO || Math.abs((r.bonificacion || 0) - (g.descuento || 0)) > 0.001) {
@@ -841,9 +875,20 @@ export function analizarFacturas(
         }
       }
       const sinPedir = resto;
+      const deNota = usados[0] ?? grupos[grupos.length - 1];
+      if (solo && deNota) {
+        r.precioUnitario = deNota.precioLista;
+        r.bonificacion = deNota.descuento || 0;
+        r.descripcion = sinColorNumero(deNota.descripcion).replace(/\s·\s/g, ' ');
+        r.total = p(c(neto(r.precioUnitario, r.bonificacion) * r.cantidad));
+        const conSaldo = grupos.filter((g) => usados.includes(g) || g.cantidad > (antes.get(g) ?? 0) && libreDe(g, f.fecha) > 0);
+        if (conSaldo.some((g) => Math.abs(c(neto(g.precioLista, g.descuento)) - c(neto(r.precioUnitario, r.bonificacion))) > TOL_PRECIO)) {
+          dosPrecios.push(`${cod} (${etiqueta(deNota.pedido)}: ${fmt(r.precioUnitario)} con ${r.bonificacion}%)`);
+        }
+      }
       const facturasPrevias = [...(historial.get(cod) ?? [])];
       if (!historial.has(cod)) historial.set(cod, []);
-      historial.get(cod)!.push({ factura: f.numero || f.id, cantidad: r.cantidad, adelanto: asignaciones.some((a) => a.adelanto), fecha: f.fecha || '' });
+      historial.get(cod)!.push({ factura: f.numero || (f.remito ? `remito ${f.remito}` : f.id), cantidad: r.cantidad, adelanto: asignaciones.some((a) => a.adelanto), fecha: f.fecha || '' });
       const netoSinPedir = c(neto(r.precioUnitario, r.bonificacion) * sinPedir);
       const totalCalc = c(neto(r.precioUnitario, r.bonificacion) * r.cantidad);
       const referencia = usados.length ? usados : grupos;
@@ -853,7 +898,7 @@ export function analizarFacturas(
         cantidad: r.cantidad,
         asignaciones,
         sinPedir,
-        posibleDobleCobro: sinPedir > 0 && yaAdelantado,
+        posibleDobleCobro: !solo && sinPedir > 0 && yaAdelantado,
         noEstaEnPedidos: grupos.length === 0,
         facturasPrevias,
         netoSinPedir: p(netoSinPedir),
@@ -864,13 +909,15 @@ export function analizarFacturas(
         totalOk: Math.abs(totalCalc - c(r.total)) <= tolRenglon(r.cantidad),
         pedidoCantidad: referencia.length ? referencia.reduce((s, g) => s + g.cantidad, 0) : null,
         yaFacturadoAntes: referencia.reduce((s, g) => s + (antes.get(g) ?? 0), 0),
-        precioPedido: referencia[0]?.precioLista ?? null,
-        bonifPedido: referencia[0]?.descuento ?? null,
+        precioPedido: (solo ? deNota : referencia[0])?.precioLista ?? null,
+        bonifPedido: (solo ? deNota : referencia[0])?.descuento ?? null,
         faltante: 0,
         otraNota,
         remito: null,
       };
     });
+
+    if (solo) f.subtotal = p(f.renglones.reduce((s, r) => s + c(r.total), 0)); // lo que daría con el precio de la nota
 
     // 2. Faltantes: lo que sigue pendiente, en los pedidos de donde salió, de cada código facturado.
     const faltantes: { codigo: string; pedido: number; facturado: number; faltan: number }[] = [];
@@ -882,7 +929,6 @@ export function analizarFacturas(
     }
 
     // 3. Remito: cantidades por código contra la factura, y talles contra lo pedido.
-    const rem = remitos && remitos[f.id] ? ajustarRemito(remitos[f.id]!, f, pedidos) : null;
     const difRemito: ResultadoFactura['difRemito'] = [];
     const tallesNoPedidos: ResultadoFactura['tallesNoPedidos'] = [];
     if (rem) {
@@ -914,7 +960,7 @@ export function analizarFacturas(
       }
     }
 
-    const aritmetica = controlAritmetico(f);
+    const aritmetica: ControlAritmetico = solo ? { ...controlAritmetico(f), errores: [] } : controlAritmetico(f);
     const totalSinPedirNeto = p(renglones.reduce((s, r) => s + c(r.netoSinPedir), 0));
     const totalSinPedirConImpuestos = p(renglones.reduce((s, r) => s + c(r.conImpuestosSinPedir), 0));
     const difs = renglones.flatMap((r) => r.difPrecio);
@@ -923,7 +969,7 @@ export function analizarFacturas(
     const difMenos = p(difs.filter((d) => d.diferencia < 0).reduce((t, d) => t + c(d.diferencia), 0));
     const codigosSinNota = [...new Set(renglones.filter((r) => r.noEstaEnPedidos).map((r) => r.codigo))];
     const faltaNota = !!remitos && renglones.length > 0 && renglones.every((r) => r.noEstaEnPedidos);
-    const faltaRemito = !!remitos && !rem;
+    const faltaRemito = !!remitos && !rem || solo && !renglones.length;
     const unidadesFactura = renglones.reduce((s, r) => s + r.cantidad, 0);
     const unidadesSinNota = renglones.reduce((s, r) => s + r.sinPedir, 0);
     const articulosSinNota = renglones.filter((r) => r.sinPedir > 0).length;
@@ -932,11 +978,30 @@ export function analizarFacturas(
 
     const motivos: string[] = [];
     let criticas = 0, medias = 0;
+    if (solo && renglones.length) {
+      medias++;
+      motivos.push('SIN FACTURA: la entrega está solo con el remito; precio y descuento salen de la nota de pedido. Cuando llegue la factura, sumala acá para controlar el precio.');
+    }
+    if (dosPrecios.length) {
+      medias++;
+      motivos.push(`PRECIO DE LA NOTA: ${dosPrecios.join(', ')} también ${dosPrecios.length > 1 ? 'están' : 'está'} en otra nota con otro precio. Si no es esa, tildá la nota correcta antes de cargar.`);
+    }
+    if (!solo && f.preciosNota?.length) {
+      const distintos = f.preciosNota.flatMap((x) => {
+        const r = f.renglones.find((y) => claveCodigo(y.codigo) === claveCodigo(x.codigo));
+        const a = neto(x.precioUnitario, x.bonificacion), b = r ? neto(r.precioUnitario, r.bonificacion) : a;
+        return r && Math.abs(c(a) - c(b)) > TOL_PRECIO ? [`${r.codigo} (cargado a ${fmt(a)}, factura ${fmt(b)})`] : [];
+      });
+      if (distintos.length) {
+        medias++;
+        motivos.push(`COSTO: se cargó con el precio de la nota y la factura trae otro: ${distintos.join(', ')}. El costo en Shopify no cambia solo: corregilo a mano.`);
+      }
+    }
     if (faltaRemito) motivos.push('INCOMPLETA: falta subir la foto del remito.');
     if (notaFaltante) {
-      motivos.push(`NOTA FALTANTE: ${unidadesSinNota} de ${unidadesFactura} u. (${articulosSinNota} de ${renglones.length} artículos) no salen de ninguna nota de pedido cargada. Falta subir la nota de este pedido, o el proveedor facturó un pedido que no es nuestro: revisar antes de reclamar.`);
+      motivos.push(`NOTA FALTANTE: ${unidadesSinNota} de ${unidadesFactura} u. (${articulosSinNota} de ${renglones.length} artículos) no salen de ninguna nota de pedido cargada. Falta subir la nota de este pedido, o el proveedor ${solo ? 'mandó' : 'facturó'} un pedido que no es nuestro: revisar antes de reclamar.`);
     }
-    if (faltaNota) motivos.push('INCOMPLETA: falta la nota de pedido. Ningún artículo de la factura está en las notas pendientes (las de las listas de pendientes de Trello o subidas a mano): subila o tildala a mano.');
+    if (faltaNota) motivos.push(`INCOMPLETA: falta la nota de pedido. Ningún artículo ${solo ? 'del remito' : 'de la factura'} está en las notas pendientes (las de las listas de pendientes de Trello o subidas a mano): subila o tildala a mano.`);
     // 1. Primer control (gax, 12-nov-2026): el remito tiene que traer lo mismo que la factura.
     const faltanRemito = difRemito.filter((d) => d.remito < d.factura);
     if (faltanRemito.length) {
@@ -948,7 +1013,7 @@ export function analizarFacturas(
       medias++;
       motivos.push(`REMITO: llegó más de lo facturado: ${sobranRemito.map((d) => `${d.codigo} (remito ${d.remito}, factura ${d.factura})`).join(', ')}.`);
     }
-    if (rem && f.remito && rem.numero && !mismoNumero(rem.numero, f.remito)) {
+    if (!solo && rem && f.remito && rem.numero && !mismoNumero(rem.numero, f.remito)) {
       medias++;
       motivos.push(`REMITO: el remito cargado es el ${rem.numero} y la factura dice ${f.remito}: ¿es el remito correcto?`);
     }
@@ -956,11 +1021,12 @@ export function analizarFacturas(
     const sinPedir = renglones.filter((r) => r.sinPedir > 0);
     if (sinPedir.length && !faltaNota) {
       criticas++;
-      motivos.push(`FACTURADO SIN PEDIR: ${sinPedir.map((r) => `${r.codigo} (${r.sinPedir})`).join(', ')}: ${fmt(totalSinPedirNeto)} neto, ${fmt(totalSinPedirConImpuestos)} con impuestos.`);
+      if (solo) motivos.push(`LLEGÓ SIN PEDIR: ${sinPedir.map((r) => `${r.codigo} (${r.sinPedir})`).join(', ')}: el remito trae más de lo que queda en las notas de pedido.`);
+      else motivos.push(`FACTURADO SIN PEDIR: ${sinPedir.map((r) => `${r.codigo} (${r.sinPedir})`).join(', ')}: ${fmt(totalSinPedirNeto)} neto, ${fmt(totalSinPedirConImpuestos)} con impuestos.`);
       if (codigosSinNota.length) motivos.push(`${codigosSinNota.join(', ')} no figura en ninguna nota de pedido pendiente: ¿falta cargar un pedido?`);
     }
     // Está en un pedido especial, pero lo facturaron con otro descuento: se avisa, no se descuenta solo.
-    for (const r of sinPedir) {
+    if (!solo) for (const r of sinPedir) {
       const bonif = f.renglones.find((x) => normCodigo(x.codigo) === r.codigo)?.bonificacion ?? 0;
       const g = (mapa.get(r.codigo) ?? []).find((x) => otroDescuento(x, bonif) && notaDisponible(x.pedido, f.fecha, abierta) && libreDe(x, f.fecha) > 0);
       if (g) motivos.push(`DESCUENTO: ${r.codigo} está en el pedido especial «${g.pedido.nombre}» con ${g.descuento}% y lo facturaron con ${bonif}%. Si es de ese pedido, tildá la nota a mano.`);
@@ -1014,7 +1080,7 @@ export function analizarFacturas(
     }
     if (faltantes.length) {
       // 15-dic-2026, gax: lo que queda por entregar de la nota no es una diferencia de esta entrega: no la marca ⚠️.
-      motivos.push(`FALTA DEL PEDIDO: ${faltantes.map((x) => `${x.codigo} (pedido ${x.pedido}, facturado ${x.facturado}, quedan ${x.faltan} por entregar)`).join(', ')}. No es un faltante de la entrega: es lo que todavía no facturaron de la nota.`);
+      motivos.push(`FALTA DEL PEDIDO: ${faltantes.map((x) => `${x.codigo} (pedido ${x.pedido}, ${solo ? 'entregado' : 'facturado'} ${x.facturado}, quedan ${x.faltan} por entregar)`).join(', ')}. No es un faltante de la entrega: es lo que todavía no ${solo ? 'mandaron' : 'facturaron'} de la nota.`);
     }
     const malSumados = renglones.filter((r) => !r.totalOk);
     if (malSumados.length) { medias++; motivos.push(`CUENTAS: ${malSumados.length} renglón(es) mal calculados.`); }
@@ -1028,7 +1094,7 @@ export function analizarFacturas(
     const pendientePedidos = [...mapa.values()].flat()
       .filter((g) => propios.has(g.pedido.id) && libreDe(g, f.fecha) > 0)
       .map((g) => ({ pedidoId: g.pedido.id, codigo: g.codigo, descripcion: g.descripcion, pendiente: libreDe(g, f.fecha) }));
-    const reclamo = conImpuestos(p((opciones.precioInforma ? 0 : c(difMas)) + c(totalSinPedirNeto)), f);
+    const reclamo = conImpuestos(solo ? 0 : p((opciones.precioInforma ? 0 : c(difMas)) + c(totalSinPedirNeto)), f);
     const incompleta = faltaRemito || faltaNota;
     resultados.push({
       factura: f,
@@ -1184,7 +1250,7 @@ export function motivoInformativo(m: string): string {
 }
 
 /** Lo que vino sin pedirse: lo único que no tiene que pasar (va primero en el mensaje). */
-const esNoPedido = (m: string) => /^(FACTURADO SIN PEDIR|DOBLE COBRO|TALLES):/.test(m) || / no figura en ninguna nota de pedido/.test(m);
+const esNoPedido = (m: string) => /^(FACTURADO SIN PEDIR|LLEGÓ SIN PEDIR|DOBLE COBRO|TALLES):/.test(m) || / no figura en ninguna nota de pedido/.test(m);
 
 /** Las diferencias encontradas, como información: primero lo que vino sin pedirse. */
 export function diferenciasInformativas(motivos: string[]): string[] {
@@ -1200,7 +1266,7 @@ export function diferenciasInformativas(motivos: string[]): string[] {
  * informar la diferencia… que no manden algo que no se pidió»). Afuera lo interno del control: a qué nota
  * corresponde cada artículo (OTRA NOTA), lo que falta entregar, adelantos y avisos de carga.
  */
-const PARA_ADMIN = /^(NO LLEGÓ:|NOTA FALTANTE:|FACTURADO SIN PEDIR:|DOBLE COBRO:|TALLES:|REMITO: facturaron |REMITO: llegó |CUENTAS:)| no figura en ninguna nota de pedido/;
+const PARA_ADMIN = /^(NO LLEGÓ:|NOTA FALTANTE:|FACTURADO SIN PEDIR:|LLEGÓ SIN PEDIR:|DOBLE COBRO:|TALLES:|REMITO: facturaron |REMITO: llegó |CUENTAS:)| no figura en ninguna nota de pedido/;
 
 function lineasPrecio(r: ResultadoFactura): string[] {
   const out: string[] = [];
@@ -1262,7 +1328,9 @@ export function mensajePagos(r: ResultadoFactura, condicionesPago = '', nombrePe
   const remito = r.remito?.numero || f.remito;
   const vence = f.vencimiento ? `vence ${fechaAr(f.vencimiento).slice(0, 5)}` : f.condicionVenta ? f.condicionVenta : 'sin vencimiento';
   const lineas = [
-    `Factura ${f.numero} del ${fechaAr(f.fecha)}${remito ? `, remito ${remito}` : ''}: total ${fmt(f.sinNotas?.total ?? f.total)}, ${vence}.`,
+    f.soloRemito
+      ? `Remito ${remito || '(sin número)'}: la factura todavía no llegó. Según la nota de pedido, ${fmt(f.subtotal)} neto (sin IVA).`
+      : `Factura ${f.numero} del ${fechaAr(f.fecha)}${remito ? `, remito ${remito}` : ''}: total ${fmt(f.sinNotas?.total ?? f.total)}, ${vence}.`,
     ...lineasNotaCredito(f),
     // El día que entró la mercadería (21-nov-2026, gax: «si al mail le podemos poner qué día entró»).
     ...(ingreso ? [`La mercadería entró el ${fechaAr(ingreso)}.`] : []),
@@ -1277,11 +1345,11 @@ export function mensajePagos(r: ResultadoFactura, condicionesPago = '', nombrePe
   const precio = lineasPrecio(r);
   if (r.semaforo === 'incompleta') lineas.push('⏳ Control incompleto: falta el remito o la nota de pedido.');
   else if (r.notaFaltante) {
-    lineas.push('⚠️ No encontramos la nota de pedido de esta factura: puede faltar cargarla o puede ser un pedido que no es nuestro. Lo estamos revisando.');
+    lineas.push(`⚠️ No encontramos la nota de pedido de ${f.soloRemito ? 'este remito' : 'esta factura'}: puede faltar cargarla o puede ser un pedido que no es nuestro. Lo estamos revisando.`);
     lineas.push(...diferenciasInformativas(motivos.filter((m) => !/^NOTA FALTANTE:/.test(m))));
     if (precio.length) lineas.push('Precio distinto al del pedido:', ...precio);
   }
-  else if (!motivos.length && !precio.length) lineas.push(r.pendientePedidos.some((x) => x.pendiente > 0) ? '✅ Lo facturado coincide con la nota de pedido.' : '✅ Coincide con la nota de pedido: OK.');
+  else if (!motivos.length && !precio.length) lineas.push(r.pendientePedidos.some((x) => x.pendiente > 0) ? `✅ Lo ${f.soloRemito ? 'que llegó' : 'facturado'} coincide con la nota de pedido.` : '✅ Coincide con la nota de pedido: OK.');
   else {
     lineas.push('⚠️ Diferencias con la nota de pedido:');
     lineas.push(...diferenciasInformativas(motivos));
@@ -1320,7 +1388,7 @@ export function conNoLlego(r: ResultadoFactura, codigos: Iterable<string>, parci
     const p = parte.get(k);
     if (!p) {
       noLlegaron.push(a);
-      motivos.push(`NO LLEGÓ: ${a.codigo} ${a.descripcion}: ${a.cantidad} u. facturadas que no llegaron: el depósito lo sacó de la carga (${fmt(a.neto)} neto).`);
+      motivos.push(`NO LLEGÓ: ${a.codigo} ${a.descripcion}: ${a.cantidad} u. ${r.factura.soloRemito ? 'del remito' : 'facturadas'} que no llegaron: el depósito lo sacó de la carga (${fmt(a.neto)} neto).`);
       continue;
     }
     // Las cantidades de la carga van en unidades; en los packs de iD la factura cuenta packs.
@@ -1337,9 +1405,11 @@ export function conNoLlego(r: ResultadoFactura, codigos: Iterable<string>, parci
 /** El mail a administración, listo para abrir en Gmail con un toque. */
 export function mailPagos(r: ResultadoFactura, proveedor: string, condicionesPago = '', nombrePedido: (id: string) => string = (id) => id, ingreso = ''): { asunto: string; cuerpo: string } {
   const texto = mensajePagos(r, condicionesPago, nombrePedido, ingreso);
-  const ok = texto.includes('✅ Coincide') || texto.includes('✅ Lo facturado coincide');
+  const ok = /✅ (Coincide|Lo (facturado|que llegó) coincide)/.test(texto);
   const parcial = ok && texto.includes('todavía falta entregar');
-  const asunto = `Fac. ${ok ? 'OK ' : ''}${proveedor} - ${r.factura.numero}${ok ? parcial ? ' (entrega parcial)' : '' : r.semaforo === 'incompleta' ? ' (control incompleto)' : r.notaFaltante ? ' (sin nota de pedido)' : ' (con diferencias)'}`;
+  const asunto = r.factura.soloRemito
+    ? `Ingreso ${proveedor} - Remito ${r.remito?.numero || r.factura.remito || '(sin número)'} (sin factura${ok ? '' : r.semaforo === 'incompleta' ? ', control incompleto' : r.notaFaltante ? ', sin nota de pedido' : ', con diferencias'})`
+    : `Fac. ${ok ? 'OK ' : ''}${proveedor} - ${r.factura.numero}${ok ? parcial ? ' (entrega parcial)' : '' : r.semaforo === 'incompleta' ? ' (control incompleto)' : r.notaFaltante ? ' (sin nota de pedido)' : ' (con diferencias)'}`;
   return { asunto, cuerpo: ['Hola,', '', texto, '', 'Saludos.'].join('\n') };
 }
 
@@ -1409,6 +1479,7 @@ export function compararRecepcion(checklist: FilaChecklist[], rec: Recepcion): {
 /** Reporte de reclamo al proveedor, solo si hay diferencias. */
 export function reporteReclamo(r: ResultadoFactura, nombrePedido: (id: string) => string = (id) => id): string | null {
   const f = r.factura;
+  if (f.soloRemito) return null; // sin factura no hay nada para reclamar todavía
   const lineas: string[] = [];
   for (const x of r.renglones) {
     if (x.sinPedir > 0) lineas.push(`- ${x.codigo} ${x.descripcion}: facturaron ${x.cantidad}, sin pedido ${x.sinPedir} unidades (${fmt(x.netoSinPedir)} neto + impuestos = ${fmt(x.conImpuestosSinPedir)}).${x.posibleDobleCobro ? ' Ya habían sido facturadas como adelanto.' : ''}`);

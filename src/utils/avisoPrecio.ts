@@ -55,7 +55,7 @@ export function textoAvisoPrecio(cambios: CambioPrecio[], ctx: { proveedor: stri
     'Hola,', '',
     `Al cargar en Shopify la entrega de ${ctx.proveedor}${doc ? ` (${doc})` : ''}${ctx.fecha ? ` el ${ctx.fecha}` : ''} se cambió el precio de venta de:`, '',
   ];
-  const pie = ['', 'Motivo: con el costo nuevo de la factura el margen no llegaba al 50%.', 'Hay que actualizar las etiquetas de precio en el local.'];
+  const pie = ['', `Motivo: con el costo nuevo${ctx.factura ? ' de la factura' : ' (el de la nota de pedido)'} el margen no llegaba al 50%.`, 'Hay que actualizar las etiquetas de precio en el local.'];
   // Los enlaces de mail tienen un largo máximo: si la lista es muy larga, se corta con aviso.
   const usadas: string[] = [];
   let largo = [...cabeza, ...pie].join('\n').length;

@@ -14,7 +14,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import * as XLSX from 'xlsx';
 import Asistente from './Asistente';
 import {
-  analizarFacturas, claveCodigo, facturadoMasCaro, conNoLlego, sinColorNumero, notaDisponible, claveRecepcion, huellaPedido, compararRecepcion, fmt, mailPagos, mensajePagos, reporteReclamo, resumenPedidos,
+  analizarFacturas, nombreEntrega, claveCodigo, facturadoMasCaro, conNoLlego, sinColorNumero, notaDisponible, claveRecepcion, huellaPedido, compararRecepcion, fmt, mailPagos, mensajePagos, reporteReclamo, resumenPedidos,
   type ControlRenglon, type CopiaPlanilla, type Factura, type Pedido, type Recepcion, type Remito, type ResultadoFactura, type ResultadoGeneral,
 } from './utils/controlFacturas';
 import { filasPdf, leerFacturaDistrinando, leerFacturaId, leerPedidoAuto, notaSinTallesGB, leerTextoRemito, textoRemito, type HojaMarcada, type ItemPdf } from './utils/lectoresFacturas';
@@ -34,7 +34,8 @@ import { NoEntraron, OrdenesQueSalen, PanelCarga } from './PanelCarga';
 import { accionesElegidas, avisoLiberar, ejecutarCargaFamily, restarYaSumado, ventasPasadasEntrega, textoVentasPasadas, type OrdenPasada, bloquearYaSumado, resumenCarga, textoCarga, type CargaFamily, type YaSumado, type TalleBloqueado, type EleccionesCarga, type ModoVenta, type NoEntroCarga, type PlanCarga, type ResultadoCarga } from './utils/cargaFamily';
 import { ResultadosCarga } from './ResultadosCarga';
 import { AvisoMail as AvisoPrecio } from './AvisoMail';
-import { comentarioTrello, conCargasAnteriores, fechaIngreso, filaPlanilla, resultadosGuardados, textoAvisoAdmin } from './utils/avisoAdmin';
+import { entregaDeFactura, entregaDelRemito, entregaSoloRemito, sumarFactura } from './utils/soloRemito';
+import { comentarioTrello, conCargasAnteriores, diaDeCarga, fechaIngreso, filaPlanilla, resultadosGuardados, textoAvisoAdmin } from './utils/avisoAdmin';
 import { cambiosDePrecio, enlacesMail, textoAvisoPrecio, type CambioPrecio, type MailsAviso } from './utils/avisoPrecio';
 import { diferenciasDeTalles, netosDeCarga, textoAvisoTalles } from './utils/avisoTalles';
 import { planCargaDistrinando } from './utils/cargaDistrinando';
@@ -277,7 +278,8 @@ function analizarControl(ctrl: (Pedido & { archivada?: boolean })[], d: Datos, p
     conNoLlego(r, codigosNoLlego(r.factura.id, d.cargas ?? {}, d.noLlego ?? {}), faltantesCarga(r.factura.id, d.cargas ?? {}, r, p === 'id'))) });
   // iD factura al precio del día: lo más caro que la nota solo se informa. Grupo Blanco no (16-dic-2026, gax: «hay que
   // reclamarle al proveedor, que no deje seguir la carga»): es una diferencia y traba la carga hasta reclamarla.
-  const opciones = { precioInforma: p === 'id' };
+  const opciones = { precioInforma: p === 'id',
+    codigosCargados: Object.keys(d.cargas ?? {}).filter((k) => k.startsWith('R-')).map((k) => k.slice(k.indexOf('|') + 1)) };
   const res = conMarcas(analizarFacturas(ctrl, d.facturas, d.asignaciones, d.remitos, undefined, opciones));
   if (!ctrl.some((x) => x.archivada)) return res;
   const cargaEnt = cargaEntDe(p);
@@ -285,6 +287,9 @@ function analizarControl(ctrl: (Pedido & { archivada?: boolean })[], d: Datos, p
     && entregaArchivada(r, estadoCargaFactura(r, d.cargas ?? {}, d.noLlego), d.archivo?.[r.factura.id]?.estado, p !== 'distrinando'))).map((r) => r.factura.id));
   return conMarcas(analizarFacturas(ctrl, d.facturas, d.asignaciones, d.remitos, abiertas, opciones));
 }
+/** «la factura 0011-…» o «el remito 0013-… (sin factura)», para los mensajes. */
+const deQuien = (f: Factura) => (f.soloRemito ? `el remito ${f.remito || 'sin número'} (sin factura)` : `la factura ${f.numero}`);
+const delPapel = (f: Factura) => (f.soloRemito ? deQuien(f).replace(/^el /, 'del ') : `de ${deQuien(f)}`);
 const sinListas = (elegidas: string[]) => elegidas.length
   ? 'Las listas de Trello elegidas como pedidos pendientes ya no están en el tablero: elegilas de nuevo en «Notas de pedido cargadas».'
   : 'No encontré en Trello ninguna lista de pedidos pendientes (con «pendiente» en el nombre): elegilas en «Notas de pedido cargadas».';
@@ -821,9 +826,9 @@ export default function ControlFacturas() {
       if (fallas.length) out.push(`Trello: no pude bajar o guardar ${fallas.length} Excel (${fallas.slice(0, 2).join('; ')}); se reintenta la próxima vez.`);
       if (errorListas) out.push(errorListas);
       const borradas = informe.filas.filter((f) => f.estado === 'borrada' && f.pedido && f.deEstaFactura > 0);
-      if (borradas.length) out.push(`Trello: ${borradas.map((f) => `«${f.tarjeta}»`).join(', ')} tiene(n) artículos de esta factura pero la(s) borraste de Pedidos: abrí la entrega y tocá «Volver a cargar».`);
+      if (borradas.length) out.push(`Trello: ${borradas.map((f) => `«${f.tarjeta}»`).join(', ')} tiene(n) artículos de esta entrega pero la(s) borraste de Pedidos: abrí la entrega y tocá «Volver a cargar».`);
       const ilegibles = informe.filas.filter((f) => f.estado === 'ilegible' || f.estado === 'falla').length;
-      if (factura && !cubierta() && !informe.filas.some((f) => f.deEstaFactura > 0)) out.push(`Trello: revisé ${informe.conExcel} tarjeta(s) con ${prov === 'target' ? 'PDF' : 'Excel'} y ninguna de las notas que pude leer tiene artículos de la factura ${factura.numero}.${ilegibles ? ` ${ilegibles} archivo(s) no los pude leer.` : ''} El detalle de cada tarjeta está en la entrega.`);
+      if (factura && !cubierta() && !informe.filas.some((f) => f.deEstaFactura > 0)) out.push(`Trello: revisé ${informe.conExcel} tarjeta(s) con ${prov === 'target' ? 'PDF' : 'Excel'} y ninguna de las notas que pude leer tiene artículos de ${deQuien(factura)}.${ilegibles ? ` ${ilegibles} archivo(s) no los pude leer.` : ''} El detalle de cada tarjeta está en la entrega.`);
       return { avisos: out, informe };
     } catch (e) {
       informe.error = mensaje(e);
@@ -1143,7 +1148,7 @@ export default function ControlFacturas() {
 
   /** Dar una entrega por cerrada (pasa al apartado verde) o volver a abrirla. */
   async function archivar(r: ResultadoFactura, estado: 'cerrada' | 'abierta') {
-    if (estado === 'cerrada' && !confirm(`¿Dar por cerrada la entrega de la factura ${r.factura.numero}? Pasa al apartado verde de cargadas; la podés volver a abrir cuando quieras. No cambia nada en Shopify.`)) return;
+    if (estado === 'cerrada' && !confirm(`¿Dar por cerrada la entrega ${delPapel(r.factura)}? Pasa al apartado verde de cargadas; la podés volver a abrir cuando quieras. No cambia nada en Shopify.`)) return;
     if (estado === 'cerrada') { soltarPlan(r.factura.id); setAbierta(null); }
     setVerCerrada(null);
     const p = prov;
@@ -1241,7 +1246,9 @@ export default function ControlFacturas() {
     const hechos: string[] = [];
     // Fila en la planilla «CONTROL INGRESO MERCADERIA» (16-nov-2026, gax): la agrega sola; si esa factura
     // ya está anotada (otra carga de la misma entrega), no la repite.
-    try {
+    // Sin factura no se anota: la fila lleva N° de factura y monto. Se agrega cuando se suma la factura.
+    if (r.factura.soloRemito) hechos.push('Planilla de ingreso: la fila se agrega cuando sumes la factura (lleva su número y el monto).');
+    else try {
       const a = await anotarEnPlanilla(filaPlanilla(todo));
       if (a.sinPlanilla) hechos.push('Planilla de ingreso: todavía no está conectada (ver «Planilla de ingreso» en Notas de pedido).');
       else if (a.yaEstaba) hechos.push(`Planilla de ingreso: la factura ${r.factura.numero} ya estaba anotada${a.fila ? ` (fila ${a.fila})` : ''}.`);
@@ -1250,27 +1257,64 @@ export default function ControlFacturas() {
     const tarjetas = [...new Set(r.pedidosCubiertos.map((id) => tarjetaDeNota(datos.pedidos.find((x) => x.id === id))).filter(Boolean))];
     if (!tarjetas.length) { if (sigue(p)) setAvisos((a) => [...a, ...hechos]); return; }
     const texto = comentarioTrello(datosAviso);
-    // Factura y fotos del remito a la tarjeta, solas (19-nov-2026, gax: «le cargué yo las fotos del remito y la
-    // factura; no las está subiendo»). Solo los archivos subidos en esta pantalla (no se guardan en la base);
-    // lo que la tarjeta ya tiene con el mismo nombre no se sube otra vez.
-    const files = archivosEntrega.current.get(r.factura.id) ?? [];
-    let archivos: Awaited<ReturnType<typeof archivosParaTrello>> = [];
-    if (files.length) {
-      try { archivos = await archivosParaTrello(files, r.factura.numero, r.remito?.numero || r.factura.remito || '', esFotoFactura); }
-      catch (e) { hechos.push(`Trello: no pude preparar la factura y las fotos del remito (${mensaje(e)}). Subilas con «📎 Subir factura y remito a Trello».`); }
-    } else hechos.push('Trello: la factura y las fotos del remito no se subieron porque no están en esta pantalla (se recargó la página). Subilas con «📎 Subir factura y remito a Trello».');
+    const archivos = await prepararArchivos(r, hechos);
     for (const t of tarjetas) {
       const nombre = datos.pedidos.find((x) => tarjetaDeNota(x) === t)?.nombre ?? 'la tarjeta';
       try { await comentarEnTrello(t, texto); hechos.push(`Trello: dejé en «${nombre}» el comentario con lo cargado.`); }
       catch (e) { hechos.push(`Trello: no pude comentar en «${nombre}» lo cargado (${mensaje(e)}).`); }
-      if (!archivos.length) continue;
-      const subidos: string[] = [];
-      try {
-        for (const a of archivos) { const x = await adjuntarATrello(t, a); if (!x.yaEstaba) subidos.push(x.nombre); }
-        if (subidos.length) hechos.push(`Trello: adjunté en «${nombre}» ${subidos.join(', ')}.`);
-      } catch (e) { hechos.push(`Trello: no pude adjuntar en «${nombre}» la factura y el remito (${mensaje(e)})${subidos.length ? `; ya había subido ${subidos.join(', ')}` : ''}.`); }
+      if (archivos.length) await adjuntarSolo(t, nombre, archivos, hechos);
     }
     if (sigue(p)) setAvisos((a) => [...a, ...hechos]);
+  }
+
+  /**
+   * Factura y fotos del remito a la tarjeta, solas (19-nov-2026, gax: «le cargué yo las fotos del remito y la
+   * factura; no las está subiendo»). Solo los archivos subidos en esta pantalla (no se guardan en la base);
+   * lo que la tarjeta ya tiene con el mismo nombre no se sube otra vez.
+   */
+  async function prepararArchivos(r: ResultadoFactura, hechos: string[]): Promise<Awaited<ReturnType<typeof archivosParaTrello>>> {
+    const files = archivosEntrega.current.get(r.factura.id) ?? [];
+    if (!files.length) {
+      hechos.push('Trello: la factura y las fotos del remito no se subieron porque no están en esta pantalla (se recargó la página). Subilas con «📎 Subir factura y remito a Trello».');
+      return [];
+    }
+    try { return await archivosParaTrello(files, r.factura.numero, r.remito?.numero || r.factura.remito || '', esFotoFactura); }
+    catch (e) { hechos.push(`Trello: no pude preparar la factura y las fotos del remito (${mensaje(e)}). Subilas con «📎 Subir factura y remito a Trello».`); return []; }
+  }
+  async function adjuntarSolo(t: string, nombre: string, archivos: Awaited<ReturnType<typeof archivosParaTrello>>, hechos: string[]) {
+    const subidos: string[] = [];
+    try {
+      for (const a of archivos) { const x = await adjuntarATrello(t, a); if (!x.yaEstaba) subidos.push(x.nombre); }
+      if (subidos.length) hechos.push(`Trello: adjunté en «${nombre}» ${subidos.join(', ')}.`);
+    } catch (e) { hechos.push(`Trello: no pude adjuntar en «${nombre}» la factura y el remito (${mensaje(e)})${subidos.length ? `; ya había subido ${subidos.join(', ')}` : ''}.`); }
+  }
+
+  /**
+   * La factura llegó después de cargar solo con el remito (27-dic-2026): recién ahora se agrega la fila de la planilla
+   * (CARGA STOCK = el día que se cargó), se arma el mail a administración y se adjunta la factura en Trello.
+   */
+  async function avisarFacturaSumada(p: Prov, id: string): Promise<string[]> {
+    if (esMarket(p)) return [];
+    const frescos = { ...VACIO, ...(await api(undefined, p)) } as Datos;
+    const r = analizarControl(notasControl(frescos, p), frescos, p).facturas.find((x) => x.factura.id === id);
+    const resultados = resultadosGuardados(id, frescos.cargas ?? {});
+    if (!r || !resultados.length) return [];
+    const nombreNota = (nid: string) => { const n = frescos.pedidos.find((x) => x.id === nid); return n ? (n.nroProveedor ? `N° ${n.nroProveedor}` : n.nombre) : nid; };
+    const aviso = { prov: p, r, resultados, sucursal: SUCURSAL_CARGA_ID, hoy: diaDeCarga(id, frescos.cargas ?? {}) || hoyAr(), ingreso: fechaIngreso(r.factura, r.remito).fecha, nombrePedido: nombreNota };
+    // La entrega ya cargada pasa sola a «Cargadas y cerradas»: el costo distinto se avisa acá, a la vista.
+    const hechos: string[] = r.motivos.filter((m) => m.startsWith('COSTO:')).map((m) => `⚠️ ${m}`);
+    if (sigue(p)) setAvisoAdmin(textoAvisoAdmin(aviso));
+    try {
+      const a = await anotarEnPlanilla(filaPlanilla(aviso));
+      hechos.push(a.sinPlanilla ? 'Planilla de ingreso: todavía no está conectada (ver «Planilla de ingreso» en Notas de pedido).'
+        : a.yaEstaba ? `Planilla de ingreso: la factura ${r.factura.numero} ya estaba anotada.` : `Planilla de ingreso: agregué la factura ${r.factura.numero}${a.fila ? ` en la fila ${a.fila}` : ''}.`);
+    } catch (e) { hechos.push(`Planilla de ingreso: no pude agregar la fila (${mensaje(e)}). Cargala a mano.`); }
+    const tarjetas = [...new Set(r.pedidosCubiertos.map((x) => tarjetaDeNota(frescos.pedidos.find((y) => y.id === x))).filter(Boolean))];
+    if (tarjetas.length) {
+      const archivos = await prepararArchivos(r, hechos);
+      if (archivos.length) for (const t of tarjetas) await adjuntarSolo(t, frescos.pedidos.find((x) => tarjetaDeNota(x) === t)?.nombre ?? 'la tarjeta', archivos, hechos);
+    }
+    return hechos;
   }
 
   async function liberarCarga(entregaId: string, codigo: string, c: CargaFamily) {
@@ -1291,11 +1335,64 @@ export default function ControlFacturas() {
     setAbierta(facturaId);
   }
 
-  /** Nueva entrega: factura (PDF) + fotos del remito. La nota de pedido se busca sola en Trello. */
-  async function controlarEntrega() {
+  /**
+   * iD solo con el remito (27-dic-2026, gax): se lee la foto, se busca la nota en Trello y la entrega queda armada con
+   * el precio y el descuento de esa nota. La factura se suma después a la misma entrega.
+   */
+  async function controlarSoloRemito(fotos: File[]) {
     const p = prov;
-    const archivosFactura = facturaEnFoto(p) ? fotosFactura : nuevaFactura ? [nuevaFactura] : [];
-    if (!archivosFactura.length) return;
+    setOcupado('Leyendo la foto del remito… (puede tardar un minuto)');
+    let remito: Remito, frescos: Datos;
+    try {
+      remito = await leerFotos<Remito>(fotos, 'remito', []);
+      if (!remito.renglones.some((x) => x.cantidad > 0)) throw new Error('no encontré artículos en la foto.');
+      frescos = { ...VACIO, ...(await api(undefined, p)) } as Datos;
+    } catch (e) { setAvisos([`No pude leer la foto del remito: ${mensaje(e)}`]); return; }
+    finally { setOcupado(''); }
+    if (!sigue(p)) return;
+    const listo = async (id: string, avisosNuevos: string[]) => {
+      setNuevaFactura(null); setNuevasFotos([]);
+      await recargar();
+      setAvisos(avisosNuevos);
+      setAbierta(id);
+    };
+    const guardarRemito = (facturaId: string) => api({ proveedor: p, accion: 'guardarRemito', facturaId, remito });
+    // Ese remito ya está: nunca se arma otra entrega (se cargaría dos veces).
+    const ya = entregaDelRemito(remito.numero, frescos.facturas, frescos.remitos);
+    if (ya) {
+      const tenia = !!frescos.remitos[ya.id];
+      try { if (!tenia) await guardarRemito(ya.id); }
+      catch (e) { setAvisos([`No pude guardar el remito: ${mensaje(e)}`]); return; }
+      recordar(ya.id, fotos, true);
+      await listo(ya.id, [tenia
+        ? `El remito ${remito.numero} ya estaba cargado (${deQuien(ya)}): no armo otra entrega. Si la foto es mejor, abrila y tocá «Volver a leer de la foto».`
+        : `El remito ${remito.numero} es de ${deQuien(ya)}, que ya estaba cargada: lo agregué a esa entrega.`]);
+      return;
+    }
+    const entrega = entregaSoloRemito(remito, hoyAr(), crypto.randomUUID().slice(0, 8));
+    // Para buscar la nota alcanza con los artículos del remito.
+    const paraBuscar: Factura = { ...entrega, renglones: remito.renglones.map((x) => ({ codigo: x.codigo, descripcion: '', precioUnitario: 0, bonificacion: 0, cantidad: x.cantidad, total: 0 })) };
+    const { avisos: deTrello, informe: inf } = await sincronizarTrello({ factura: paraBuscar, profunda: 'si-falta' });
+    if (!sigue(p)) return;
+    setInforme(inf);
+    try {
+      await guardarRemito(entrega.id);
+      await api({ proveedor: p, accion: 'guardarFactura', factura: entrega });
+    } catch (e) { setAvisos([`No pude guardar la entrega: ${mensaje(e)}`]); return; }
+    recordar(entrega.id, fotos, false);
+    const u = remito.renglones.reduce((t, x) => t + x.cantidad, 0);
+    await listo(entrega.id, [
+      `Remito ${remito.numero || '(sin número legible)'} guardado sin factura: ${remito.renglones.length} artículos, ${u} unidades. El precio y el descuento salen de la nota de pedido.${remito.dudas?.length ? ' Revisá las dudas que marqué.' : ''}`,
+      ...deTrello]);
+    await avanzarYAvisar(p, entrega.id);
+  }
+
+  /** Nueva entrega: factura (PDF) + fotos del remito. La nota de pedido se busca sola en Trello. */
+  async function controlarEntrega(paraEntrega?: { id: string; archivo: File }) {
+    const p = prov;
+    const archivosFactura = paraEntrega ? [paraEntrega.archivo] : facturaEnFoto(p) ? fotosFactura : nuevaFactura ? [nuevaFactura] : [];
+    const fotosRemito = paraEntrega ? [] : nuevasFotos;
+    if (!archivosFactura.length) { if (p === 'id' && fotosRemito.length) await controlarSoloRemito(fotosRemito); return; }
     const nombreArchivo = archivosFactura.map((f) => f.name).join(', ');
     const nuevos: string[] = [];
     let factura: Factura;
@@ -1344,6 +1441,41 @@ export default function ControlFacturas() {
     } catch (e) { setAvisos([`${nombreArchivo}: ${mensaje(e)}`]); return; }
     finally { setOcupado(''); }
     if (!sigue(p)) return;
+    // iD: ¿es de una entrega cargada solo con el remito? Se suma ahí; aparte, la mercadería se cargaría dos veces.
+    let sumada = false;
+    let notasEntrega: string[] = []; // las notas de donde salió el precio: la factura se compara contra esas
+    if (p === 'id') {
+      try {
+        const frescos = { ...VACIO, ...(await api(undefined, p)) } as Datos;
+        const control = analizarControl(notasControl(frescos, p), frescos, p).facturas;
+        const repetida = frescos.facturas.find((f) => !f.soloRemito && f.id.startsWith('R-') && f.numero === factura.numero);
+        if (paraEntrega && repetida && repetida.id !== paraEntrega.id) throw new Error(`la factura ${factura.numero} ya está sumada a la entrega del remito ${repetida.remito || ''}.`);
+        let destino = repetida;
+        if (!destino) {
+          const elegida = paraEntrega ? frescos.facturas.find((f) => f.id === paraEntrega.id) : undefined;
+          const hallada = entregaDeFactura(factura, elegida ? [elegida] : frescos.facturas, frescos.remitos);
+          if (paraEntrega) {
+            if (!elegida) throw new Error('no encontré la entrega: recargá la página.');
+            const otra = frescos.facturas.find((f) => f.numero === factura.numero && f.id !== elegida.id);
+            if (otra) throw new Error(`la factura ${factura.numero} ya está cargada en otra entrega. Borrá esa entrega (si no tiene nada cargado en Shopify) y volvé a sumarla acá.`);
+            if (!hallada?.segura && !confirm(`La factura ${factura.numero}${factura.remito ? ` dice remito ${factura.remito}` : ''} y no trae lo mismo que ${deQuien(elegida)}. ¿Es de esta entrega?`)) return;
+            destino = elegida;
+          } else if (hallada && !frescos.facturas.some((f) => f.id === factura.id)) {
+            if (hallada.segura || confirm(`La factura ${factura.numero} trae artículos de ${deQuien(hallada.entrega)}, que ya está cargado. ¿Es la factura de esa entrega?\n\nAceptar: la sumo a esa entrega.\nCancelar: queda como una entrega aparte (se cargaría como mercadería nueva).`)) destino = hallada.entrega;
+          }
+        }
+        if (destino) {
+          const cod = destino.id;
+          const cargados = Object.entries(frescos.cargas ?? {}).filter(([k]) => k.startsWith(`${cod}|`)).map(([k]) => k.slice(cod.length + 1));
+          // La entrega como la ve el control: con los renglones y el precio de la nota con que se cargó.
+          const antes = control.find((x) => x.factura.id === cod);
+          factura = sumarFactura(factura, antes?.factura ?? destino, cargados);
+          if (!repetida && !frescos.asignaciones[cod]?.length) notasEntrega = antes?.pedidosCubiertos ?? [];
+          sumada = !repetida;
+          soltarPlan(cod);
+        }
+      } catch (e) { setAvisos([`${nombreArchivo}: ${mensaje(e)}`]); return; }
+    }
     const { avisos: deTrello, informe: inf } = await sincronizarTrello({ factura, profunda: 'si-falta' });
     if (!sigue(p)) return;
     setInforme(inf);
@@ -1353,13 +1485,18 @@ export default function ControlFacturas() {
       // Volver a subir la misma factura no borra sus notas de crédito (Grupo Blanco).
       if (previa?.notasCredito?.length && !factura.notasCredito?.length) factura = { ...factura, notasCredito: previa.notasCredito };
       await api({ proveedor: p, accion: 'guardarFactura', factura });
-      nuevos.push(`Factura ${factura.emisor ? `${factura.emisor} ` : ''}${factura.numero} ${ya ? 'actualizada (ya estaba cargada)' : 'guardada'}: ${factura.renglones.length} renglones.`, ...av);
+      // Con la entrega cargada, la tarjeta ya pudo salir de pendientes y la nota no se elegiría sola.
+      if (notasEntrega.length) await api({ proveedor: p, accion: 'guardarAsignacion', facturaId: factura.id, pedidos: notasEntrega });
+      if (sumada) nuevos.push(`Factura ${factura.numero} sumada a la entrega del remito ${datos.remitos[factura.id]?.numero || previa?.remito || ''}: ahora se controla su precio contra la nota.`, ...av);
+      else nuevos.push(`Factura ${factura.emisor ? `${factura.emisor} ` : ''}${factura.numero} ${ya ? 'actualizada (ya estaba cargada)' : 'guardada'}: ${factura.renglones.length} renglones.`, ...av);
     } catch (e) { setAvisos([`${nombreArchivo}: ${mensaje(e)}`]); return; }
     if (facturaEnFoto(p)) for (const f of paraTrello) fotosDeFactura.current.add(f);
-    recordar(factura.id, [...paraTrello, ...nuevasFotos], false);
-    if (nuevasFotos.length) nuevos.push(...await remitoDeFotos(factura.id, nuevasFotos, factura));
+    recordar(factura.id, [...paraTrello, ...fotosRemito], false);
+    if (fotosRemito.length && !(sumada && datos.remitos[factura.id])) nuevos.push(...await remitoDeFotos(factura.id, fotosRemito, factura));
     if (!sigue(p)) return;
-    setNuevaFactura(null); setFotosFactura([]); setNuevasFotos([]);
+    if (sumada) { setOcupado('Avisando la factura…'); try { nuevos.push(...await avisarFacturaSumada(p, factura.id)); } catch (e) { nuevos.push(`No pude avisar la factura: ${mensaje(e)}`); } finally { setOcupado(''); } }
+    if (!sigue(p)) return;
+    if (!paraEntrega) { setNuevaFactura(null); setFotosFactura([]); setNuevasFotos([]); }
     await recargar();
     setAvisos([...nuevos, ...deTrello]);
     setAbierta(factura.id);
@@ -1403,20 +1540,24 @@ export default function ControlFacturas() {
   // Entregas con la carga terminada: van al apartado verde (14-nov-2026, gax: «que quede como en archivadas»).
   const cargaEnt = cargaEntDe(prov);
   const hayFactura = facturaEnFoto(prov) ? fotosFactura.length > 0 : !!nuevaFactura;
+  const soloRemito = prov === 'id' && !hayFactura && nuevasFotos.length > 0;
+  const puedeControlar = (hayFactura || soloRemito) && !ocupado;
   const esCerrada = (r: ResultadoFactura) => cargaEnt && planCarga?.entregaId !== r.factura.id
     && entregaArchivada(r, estadoCargaFactura(r, datos.cargas ?? {}, datos.noLlego), datos.archivo?.[r.factura.id]?.estado, prov !== 'distrinando');
   const cerradasEnt = facturasRes.filter(esCerrada);
   const abiertas = facturasRes.filter((r) => !esCerrada(r));
+  const sinFactura = cerradasEnt.filter((r) => r.factura.soloRemito).length;
   const tarjeta = (r: ResultadoFactura) => <TarjetaEntrega key={r.factura.id} r={r} esId={prov === 'id'} naranja={prov === 'id' || prov === 'target' || prov === 'grupoblanco'} abierta={abierta === r.factura.id}
       onAbrir={() => setAbierta(abierta === r.factura.id ? null : r.factura.id)} pedidos={pedidosOrd} cerradas={cerradas} nombrePedido={nombrePedido}
       manual={datos.asignaciones[r.factura.id] || []} condiciones={condiciones} ocupado={!!ocupado}
       onIngreso={(fecha) => guardar({ accion: 'guardarIngreso', facturaId: r.factura.id, fecha })}
-      onPlanilla={cargaEnt ? () => corregirPlanilla(r) : undefined}
+      onFactura={r.factura.soloRemito ? (archivo) => controlarEntrega({ id: r.factura.id, archivo }) : undefined}
+      onPlanilla={cargaEnt && !r.factura.soloRemito ? () => corregirPlanilla(r) : undefined}
       mailsAdmin={datos.mailsAdmin ?? { para: [], copia: [] }} proveedor={nombreProv(prov)} separarColores={prov === 'target'}
       onNotaCredito={prov === 'grupoblanco' ? (f) => agregarNotaCredito(r.factura.id, f) : undefined}
       onQuitarNotaCredito={prov === 'grupoblanco' ? (numero) => quitarNotaCredito(r.factura.id, numero) : undefined}
       onAsignar={async (ids) => { const p = prov; if (await guardar({ accion: 'guardarAsignacion', facturaId: r.factura.id, pedidos: ids })) await avanzarYAvisar(p, r.factura.id); }}
-      onBorrar={() => confirm(`¿Borrar la entrega de la factura ${r.factura.numero}? Se borran también el remito y lo que contó el depósito.`) && guardar({ accion: 'borrarFactura', id: r.factura.id })}
+      onBorrar={() => confirm(`¿Borrar la entrega ${delPapel(r.factura)}? Se borran también el remito y lo que contó el depósito.`) && guardar({ accion: 'borrarFactura', id: r.factura.id })}
       onDeposito={() => { setFacturaDeposito(r.factura.id); setVista('deposito'); }}
       onFotos={(f) => { soltarPlan(r.factura.id); fotosParaFactura(r.factura.id, f); }}
       onGuardarRemito={(remito) => { soltarPlan(r.factura.id); return guardar({ accion: 'guardarRemito', facturaId: r.factura.id, remito }); }}
@@ -1516,18 +1657,18 @@ export default function ControlFacturas() {
                   <span style={{ fontSize: '0.82rem', opacity: nuevaFactura ? 1 : 0.5 }}>{nuevaFactura ? `✔ ${nuevaFactura.name}` : 'sin elegir'}</span></>}
               <Archivo etiqueta="2 · 📷 Foto del remito" accept="image/*" multiple disabled={!!ocupado} onArchivos={(f) => setNuevasFotos(f)} />
               <span style={{ fontSize: '0.82rem', opacity: nuevasFotos.length ? 1 : 0.5 }}>{nuevasFotos.length ? `✔ ${nuevasFotos.length} foto(s)` : 'sin elegir'}</span>
-              <button style={{ ...botonPrincipal, opacity: hayFactura && !ocupado ? 1 : 0.5, cursor: hayFactura && !ocupado ? 'pointer' : 'not-allowed' }}
-                disabled={!hayFactura || !!ocupado} onClick={controlarEntrega}>Controlar</button>
+              <button style={{ ...botonPrincipal, opacity: puedeControlar ? 1 : 0.5, cursor: puedeControlar ? 'pointer' : 'not-allowed' }}
+                disabled={!puedeControlar} onClick={() => controlarEntrega()}>{soloRemito ? 'Controlar (solo remito)' : 'Controlar'}</button>
             </div>
             <p style={{ fontSize: '0.8rem', opacity: 0.75, margin: '8px 0 0' }}>
-              La nota de pedido la busco sola en Trello. Si no la encuentro, te la pido en la entrega. Primero controlo que el remito traiga lo mismo que la factura; después, que la nota de pedido coincida con lo facturado y lo que llegó. Hasta tener las tres cosas, la entrega queda «incompleta».
+              La nota de pedido la busco sola en Trello. Si no la encuentro, te la pido en la entrega. Primero controlo que el remito traiga lo mismo que la factura; después, que la nota de pedido coincida con lo facturado y lo que llegó. {prov === 'id' ? 'Si todavía no tenés la factura, subí solo la foto del remito: se carga con el precio y el descuento de la nota de pedido de Trello, y la factura la sumás después.' : 'Hasta tener las tres cosas, la entrega queda «incompleta».'}
             </p>
           </div>
 
           {!facturasRes.length && !cargando && <p style={{ opacity: 0.7, fontSize: '0.85rem' }}>Todavía no hay entregas cargadas de este proveedor.</p>}
           {abiertas.map(tarjeta)}
           {cerradasEnt.length > 0 && <details style={{ marginTop: 14, border: '1px solid rgba(52,211,153,0.45)', borderRadius: 10, padding: '8px 12px', background: 'rgba(52,211,153,0.07)' }}>
-            <summary style={{ cursor: 'pointer', color: '#34d399', fontWeight: 'bold' }}>✅ Cargadas y cerradas ({cerradasEnt.length})</summary>
+            <summary style={{ cursor: 'pointer', color: '#34d399', fontWeight: 'bold' }}>✅ Cargadas y cerradas ({cerradasEnt.length}){sinFactura > 0 && <span style={{ color: '#fbbf24' }}> · ⏳ {sinFactura} esperando la factura</span>}</summary>
             <div style={{ fontSize: '0.8rem', opacity: 0.75, margin: '6px 0' }}>Entregas con todo cargado en Shopify (o dadas por cerradas a mano). «Ver» muestra todo el detalle.</div>
             {cerradasEnt.map((r) => verCerrada === r.factura.id
               ? <div key={r.factura.id}>
@@ -1630,12 +1771,14 @@ function estadoRenglon(x: ControlRenglon, nombrePedido: (id: string) => string, 
 }
 
 
-const EXPLICA_ID = 'Lo que llegó (el remito, menos lo que salió para órdenes con la marca «-1») se SUMA al stock de Martínez; lo que ya está vendido en iD se suma igual y esa venta pasa sola a prepararse desde Martínez. El stock de iD lo lleva la sincronización. Antes de sumar, el costo de la factura va a los talles que llegan y a los que están en 0 en Martínez (si un talle que llega ya tenía stock, lleva el promedio ponderado), y si el margen no llega al 50% hay que poner un precio nuevo para toda la curva. Lo que viene en packs (X6 en la factura, en el nombre de Shopify o en la lista de packs de la plantilla de iD) se carga por unidad, con el costo dividido. Una zapatilla Converse sin la etiqueta TABLA DE TALLE no se carga hasta que elijas su tabla (mirá la caja): la elegida se agrega a las etiquetas. Los productos que no están en Shopify se crean desde Sincronización.';
+const EXPLICA_ID = 'Lo que llegó (el remito, menos lo que salió para órdenes con la marca «-1») se SUMA al stock de Martínez; lo que ya está vendido en iD se suma igual y esa venta pasa sola a prepararse desde Martínez. El stock de iD lo lleva la sincronización. Antes de sumar, el costo de la factura va a los talles que llegan y a los que están en 0 en Martínez (si un talle que llega ya tenía stock, lleva el promedio ponderado), y si el margen no llega al 50% hay que poner un precio nuevo para toda la curva. Lo que viene en packs (X6 en la factura, en el nombre de Shopify o en la lista de packs de la plantilla de iD) se carga por unidad, con el costo dividido. Una zapatilla Converse sin la etiqueta TABLA DE TALLE no se carga hasta que elijas su tabla (mirá la caja): la elegida se agrega a las etiquetas. Los productos que no están en Shopify se crean acá, con foto. Sin factura, el precio de lista y el descuento son los de la nota de pedido.';
 const EXPLICA_GB = 'Lo que llegó (el remito, con la nota de crédito ya descontada) se SUMA al stock de Martínez, talle por talle (la curva de cada fila: la de arriba son los talles chicos y la de abajo los grandes). Escaneá el código de la caja en la columna SKU de cada talle: si lo dejás vacío, el talle se crea sin SKU y lo completás después en Shopify. Los que no están en Shopify se crean (activos y en Point of Sale) con foto obligatoria, marca Timberland, precio = lista de la factura × 1,90 (el margen se calcula antes de la bonificación) y costo = lista menos el 20%. Los que ya están suman stock y costo nuevo (promedio ponderado si ya había stock); si el precio no llega a lista × 1,90 hay que poner uno nuevo para toda la curva.';
 const EXPLICA_TARGET = 'Lo que llegó (el remito) se SUMA al stock de Martínez. Target no trae talles: un producto por código. Los que no están en Shopify se crean (activos y en Point of Sale) con el nombre de la factura (lo podés cambiar), la marca del producto, las etiquetas «Target» y el código, SKU = código, precio = lista × 2 y costo = lista menos la bonificación de esa factura. Si un artículo viene en varios colores, tocá «🎨 Viene en varios colores»: cada color se crea como un producto aparte (nombre + color, SKU código-COLOR) y la suma de los colores tiene que dar lo que llegó. Los que ya están (con la etiqueta «Target») suman stock y costo nuevo (promedio ponderado si ya había stock); si el precio no llega a la lista × 2 hay que poner uno nuevo.';
 const EXPLICA_DISTRINANDO = 'Lo que llegó (el remito) se SUMA al stock de Martínez. Cada talle US entra en el talle de Shopify que da el SKU del proveedor, el AR que informa la nota o la tabla de talle que elijas; al lado de cada talle podés escribir otro si entró en otro. La tabla elegida se agrega a las etiquetas. Los talles que no existen se crean (SKU del proveedor, precio de la curva, costo de la factura) y los modelos nuevos se crean con precio Reebok (Mayorista × 1,8755, terminado en 999). Antes de sumar, el costo de la factura va a los talles que llegan y a los que están en 0 en Martínez (con stock: promedio ponderado). Por ahora solo Reebok calzado.';
 
-function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, manual, condiciones, ocupado, onAsignar, onBorrar, onDeposito, onFotos, onGuardarRemito, onBorrarRemito, onNota, onTrello, recordados, onSubirTrello, informe, onRecargarBorrada, res, todas, consejos, carga, mailsAdmin, proveedor, naranja, esId, onIngreso, onPlanilla, separarColores, onNotaCredito, onQuitarNotaCredito }: {
+function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, manual, condiciones, ocupado, onAsignar, onBorrar, onDeposito, onFotos, onGuardarRemito, onBorrarRemito, onNota, onTrello, recordados, onSubirTrello, informe, onRecargarBorrada, res, todas, consejos, carga, mailsAdmin, proveedor, naranja, esId, onIngreso, onPlanilla, separarColores, onNotaCredito, onQuitarNotaCredito, onFactura }: {
+  /** iD: la entrega está solo con el remito; suma la factura cuando llega. */
+  onFactura?: (f: File) => void;
   /** Grupo Blanco: agregar la foto de una nota de crédito a la factura, o sacarla. */
   onNotaCredito?: (f: File[]) => void; onQuitarNotaCredito?: (numero: string) => void;
   /** Target: separar por colores lo ya cargado (21-nov-2026). */
@@ -1720,13 +1863,14 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
   return (
     <div style={{ border: `1px solid ${s.color}66`, borderRadius: 10, padding: '10px 12px', marginBottom: 12, background: `${s.color}0d` }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', cursor: 'pointer' }} onClick={onAbrir}>
-        <strong>{abierta ? '▾' : '▸'} Factura {f.emisor ? `${f.emisor} ` : ''}{f.numero}</strong>
-        <span style={{ opacity: 0.8, fontSize: '0.85rem' }}>{fechaAr(f.fecha)} · {r.unidades} u. · {fmt(f.total)}{f.vencimiento ? ` · vence ${fechaAr(f.vencimiento)}` : ''}</span>
+        <strong>{abierta ? '▾' : '▸'} {f.soloRemito ? nombreEntrega(f) : `Factura ${f.emisor ? `${f.emisor} ` : ''}${f.numero}`}</strong>
+        <span style={{ opacity: 0.8, fontSize: '0.85rem' }}>{fechaAr(f.fecha)} · {r.unidades} u. · {f.soloRemito ? `${fmt(f.subtotal)} neto según la nota` : fmt(f.total)}{f.vencimiento ? ` · vence ${fechaAr(f.vencimiento)}` : ''}</span>
         <span style={{ color: s.color, fontWeight: 'bold' }}>{s.icono} {s.texto}</span>
       </div>
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-        <Parte ok titulo="Factura" detalle={`${f.renglones.length} artículos${f.notasCredito?.length ? ` · con nota de crédito (a pagar ${fmt(f.total)})` : ''}`}>
+        <Parte ok={!f.soloRemito} titulo="Factura" detalle={f.soloRemito ? 'todavía no llegó: se carga con el precio de la nota' : `${f.renglones.length} artículos${f.notasCredito?.length ? ` · con nota de crédito (a pagar ${fmt(f.total)})` : ''}`}>
+          {onFactura && <Archivo etiqueta="📎 Agregar factura (PDF)" accept=".pdf" disabled={ocupado} estilo={botonChico} onArchivos={(x) => onFactura(x[0])} />}
           {onNotaCredito && <>
             {(f.notasCredito ?? []).map((n) => <span key={n.numero} style={{ fontSize: '0.8rem', color: '#fbbf24' }}>
               ⚠️ NC {n.numero}: {n.renglones.reduce((t, x) => t + x.cantidad, 0)} u. · {fmt(n.total)}
@@ -1740,7 +1884,7 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
           {r.faltaRemito && <Archivo etiqueta="📷 Subir foto" accept="image/*" multiple disabled={ocupado} estilo={botonChico} onArchivos={onFotos} />}
           <button style={botonChico} onClick={() => (editando ? setEditando(false) : abrirEditor())}>{r.remito ? '✏️ Ver o corregir' : '✏️ Escribirlo'}</button>
           {r.remito && <Archivo etiqueta="📷 Volver a leer de la foto" accept="image/*" multiple disabled={ocupado} estilo={botonChico} onArchivos={(x) => { setEditando(false); onFotos(x); }} />}
-          {r.remito && !hayCargas && <button style={{ ...botonChico, color: '#f87171' }} disabled={ocupado} title="Borra solo el remito de esta entrega (la factura, las notas y lo ya cargado en Shopify quedan). Después lo podés subir de nuevo."
+          {r.remito && !hayCargas && !f.soloRemito && <button style={{ ...botonChico, color: '#f87171' }} disabled={ocupado} title="Borra solo el remito de esta entrega (la factura, las notas y lo ya cargado en Shopify quedan). Después lo podés subir de nuevo."
             onClick={() => { setEditando(false); onBorrarRemito(); }}>🗑️ Borrar remito</button>}
         </Parte>
         <Parte ok={!r.faltaNota && !r.notaFaltante && !r.codigosSinNota.length} titulo="Nota de pedido"
@@ -1766,11 +1910,11 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
       {/* Casi nada de la factura sale de las notas (24-nov-2026, factura 0016-00006439): no son «diferencias», falta la nota. */}
       {r.notaFaltante && (
         <div style={{ marginTop: 10, padding: '10px 14px', background: '#fbbf2426', color: '#fbbf24', border: '2px solid #fbbf24', borderRadius: 10 }}>
-          <div style={{ fontSize: '1.02rem', fontWeight: 'bold' }}>⚠️ Falta la nota de pedido de esta factura</div>
+          <div style={{ fontSize: '1.02rem', fontWeight: 'bold' }}>⚠️ Falta la nota de pedido de {f.soloRemito ? 'este remito' : 'esta factura'}</div>
           <div style={{ fontSize: '0.86rem', marginTop: 4 }}>
             {r.unidadesSinNota} de {r.unidades} u. no están en ninguna nota de pedido cargada
             {r.pedidosCubiertos.length ? ` (solo ${r.unidades - r.unidadesSinNota} u. salen de ${r.pedidosCubiertos.map(nombrePedido).join(' + ')})` : ''}.
-            {' '}Buscá la nota en Trello o subila. Si no hiciste este pedido, el proveedor facturó algo que no es tuyo: no lo reclames como diferencia hasta revisarlo.
+            {' '}Buscá la nota en Trello o subila. Si no hiciste este pedido, el proveedor {f.soloRemito ? 'mandó' : 'facturó'} algo que no es tuyo: no lo reclames como diferencia hasta revisarlo.
           </div>
         </div>
       )}
@@ -1866,12 +2010,12 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
       {abierta && (
         <div style={{ marginTop: 10 }}>
           <div style={{ fontSize: '0.8rem', opacity: 0.8, marginBottom: 6 }}>
-            {f.remito && <>Remito según la factura {f.remito} · </>}{f.pedidoProveedor && <>Pedidos del proveedor {f.pedidoProveedor} · </>}
-            Subtotal {fmt(f.subtotal)} · IVA {fmt(f.iva)} · Perc. CABA {fmt(f.percepcionCaba)} · Perc. Bs.As. {fmt(f.percepcionBsAs)}
+            {f.soloRemito ? <>Sin factura: {fmt(f.subtotal)} neto con el precio y el descuento de la nota de pedido (sin IVA).</> : <>{f.remito && <>Remito según la factura {f.remito} · </>}{f.pedidoProveedor && <>Pedidos del proveedor {f.pedidoProveedor} · </>}
+            Subtotal {fmt(f.subtotal)} · IVA {fmt(f.iva)} · Perc. CABA {fmt(f.percepcionCaba)} · Perc. Bs.As. {fmt(f.percepcionBsAs)}</>}
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ borderCollapse: 'collapse', fontSize: '0.8rem', width: '100%' }}>
-              <thead><tr><th style={th}>Código</th><th style={th}>Descripción</th><th style={th}>Pedido</th><th style={th}>Facturado</th><th style={th}>Remito</th>{carga && <th style={th} title="Lo que se sumó en Shopify en la carga de esta entrega.">Cargado</th>}<th style={th}>Precio pedido</th><th style={th}>Precio factura</th><th style={th}>Estado</th></tr></thead>
+              <thead><tr><th style={th}>Código</th><th style={th}>Descripción</th><th style={th}>Pedido</th><th style={th}>{f.soloRemito ? 'Llegó' : 'Facturado'}</th><th style={th}>Remito</th>{carga && <th style={th} title="Lo que se sumó en Shopify en la carga de esta entrega.">Cargado</th>}<th style={th}>Precio pedido</th><th style={th}>{f.soloRemito ? 'Se carga con' : 'Precio factura'}</th><th style={th}>Estado</th></tr></thead>
               <tbody>{r.renglones.map((x, i) => {
                 const fr = f.renglones[i];
                 const [estado, color] = estadoRenglon(x, nombrePedido, naranja, r.precioInformativo);
@@ -1893,7 +2037,7 @@ function TarjetaEntrega({ r, abierta, onAbrir, pedidos, cerradas, nombrePedido, 
                     return <td style={{ ...td, color, opacity: c.tipo === 'sin' ? 0.6 : 1 }}>{c.texto}</td>;
                   })()}
                   <td style={td}>{x.precioPedido === null ? '—' : `${fmt(x.precioPedido)}${x.bonifPedido ? ` −${x.bonifPedido}%` : ''}`}</td>
-                  <td style={td}>{fmt(fr.precioUnitario)}{fr.bonificacion ? ` −${fr.bonificacion}%` : ''}</td>
+                  <td style={td}>{f.soloRemito && !fr.precioUnitario ? 'sin precio' : fmt(fr.precioUnitario)}{fr.bonificacion ? ` −${fr.bonificacion}%` : ''}</td>
                   <td style={{ ...td, color }}>{estado}</td>
                 </tr>;
               })}</tbody>
@@ -1985,8 +2129,9 @@ function FilaCerrada({ r, enShopify, manual, ocupado, onVer, onAbrir, naranja, v
   const s = semaforoDe(r, naranja);
   return (
     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', padding: '6px 0', borderTop: '1px solid rgba(52,211,153,0.2)', fontSize: '0.86rem' }}>
-      <strong style={{ color: '#34d399' }}>✅ Factura {f.numero}</strong>
-      <span style={{ opacity: 0.8 }}>{fechaAr(f.fecha)} · {r.unidades} u. · {fmt(f.total)}</span>
+      <strong style={{ color: '#34d399' }}>✅ {nombreEntrega(f)}</strong>
+      <span style={{ opacity: 0.8 }}>{fechaAr(f.fecha)} · {r.unidades} u. · {f.soloRemito ? `${fmt(f.subtotal)} neto según la nota` : fmt(f.total)}</span>
+      {f.soloRemito && <span style={{ color: '#fbbf24' }} title="Subila en «Nueva entrega»: se suma sola a este remito.">⏳ falta la factura</span>}
       <span style={{ opacity: 0.8 }}>Shopify: {textoShopify(enShopify)}{manual && !enShopify.completa ? ' · cerrada a mano' : ''}</span>
       {ventas > 0 && <span style={{ color: '#c4b5fd' }} title="«Ver» muestra el listado">🔀 {ventas} venta{ventas === 1 ? '' : 's'} pasada{ventas === 1 ? '' : 's'} a Martínez</span>}
       {r.semaforo !== 'ok' && <span style={{ color: s.color, opacity: 0.85 }} title={r.motivos.join('\n')}>{s.icono} {s.texto}</span>}
@@ -2007,13 +2152,14 @@ function Controles({ r, unidadesRemito, pendiente, naranja }: { r: ResultadoFact
     <div style={{ color: ok === null ? '#94a3b8' : ok ? '#34d399' : naranja ? NARANJA : '#f87171' }}>{ok === null ? '⏳' : ok ? '✔' : '✖'} {texto}</div>
   );
   const distintos = r.difRemito.length;
-  const remito = r.faltaRemito || !r.remito
+  const solo = !!r.factura.soloRemito;
+  const remito = solo ? linea(null, '1 · Remito contra factura: la factura todavía no llegó.') : r.faltaRemito || !r.remito
     ? linea(null, '1 · Remito contra factura: falta el remito.')
     : linea(!distintos, `1 · Remito contra factura: ${!distintos ? `coinciden (${r.unidades} u.)` : `la factura dice ${r.unidades} u. y el remito ${unidadesRemito} u.; no coinciden ${distintos} artículo(s)`}.`);
   const sinPedir = r.renglones.reduce((t, x) => t + x.sinPedir, 0);
   const caros = r.renglones.filter((x) => x.difPrecio.some((d) => d.diferencia > 0)).length;
   const problemas = [
-    sinPedir ? `${sinPedir} u. facturadas que no están en la nota` : '',
+    sinPedir ? `${sinPedir} u. ${solo ? 'del remito' : 'facturadas'} que no están en la nota` : '',
     caros ? `${caros} artículo(s) más caros que en la nota` : '',
     r.tallesNoPedidos.length ? `${r.tallesNoPedidos.length} talle(s) que no se pidieron` : '',
   ].filter(Boolean);
@@ -2021,7 +2167,7 @@ function Controles({ r, unidadesRemito, pendiente, naranja }: { r: ResultadoFact
     ? linea(null, '2 · Nota de pedido: falta la nota.')
     : r.notaFaltante
     ? linea(null, `2 · Nota de pedido: falta la nota (${r.unidadesSinNota} de ${r.unidades} u. no están en ninguna nota).`)
-    : linea(!problemas.length, `2 · Nota de pedido contra factura y remito: ${problemas.length ? problemas.join(' · ') : 'todo lo facturado está pedido'}${pendiente ? ` (de la nota falta entregar ${pendiente} u.)` : ''}.`);
+    : linea(!problemas.length, `2 · Nota de pedido contra ${solo ? 'el remito' : 'factura y remito'}: ${problemas.length ? problemas.join(' · ') : solo ? 'todo lo que llegó está pedido' : 'todo lo facturado está pedido'}${pendiente ? ` (de la nota falta entregar ${pendiente} u.)` : ''}.`);
   return <div style={{ marginTop: 8, fontSize: '0.86rem' }}>{remito}{nota}</div>;
 }
 
@@ -2100,7 +2246,7 @@ function Deposito({ facturas, elegida, onElegir, recepciones, onGuardar }: {
       <h3 style={{ fontSize: '1rem', marginTop: 0 }}>📦 Checklist del depósito</h3>
       <select value={elegida} onChange={(e) => onElegir(e.target.value)} style={{ ...inputSt, background: 'var(--bg-color)', fontSize: '0.95rem', maxWidth: '100%' }}>
         <option value="">Elegí la factura que llegó…</option>
-        {facturas.map((x) => <option key={x.factura.id} value={x.factura.id}>Factura {x.factura.numero} · {fechaAr(x.factura.fecha)} · {x.unidades} u.{recepciones[x.factura.id] ? ' · contada' : ''}</option>)}
+        {facturas.map((x) => <option key={x.factura.id} value={x.factura.id}>{nombreEntrega(x.factura)} · {fechaAr(x.factura.fecha)} · {x.unidades} u.{recepciones[x.factura.id] ? ' · contada' : ''}</option>)}
       </select>
       {r && comp && (
         <div style={{ marginTop: 12 }}>
