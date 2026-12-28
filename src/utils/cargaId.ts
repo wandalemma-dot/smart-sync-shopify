@@ -818,6 +818,10 @@ export function planCargaId(r: ResultadoFactura, estado: EstadoCargaId, cargas: 
   const sinRemito = r.remito ? r.difRemito.filter((d) => d.remito === 0 && d.factura > 0) : [];
   if (sinRemito.length) avisos.push(`El remito leído no trae ${sinRemito.map((d) => `${d.codigo} (factura ${d.factura})`).join(', ')}: se arma con lo facturado. Si llegó, cargalo y, si la foto se salteó el renglón, corregí el remito en «✏️ Ver o corregir»; si no llegó, «Sacar de la carga (no llegó)».`);
   if (r.difRemito.length > sinRemito.length) avisos.push('El remito y la factura no coinciden en algún artículo: se carga lo del remito (lo que llegó).');
+  if (f.soloRemito) {
+    avisos.push('Sin factura: el precio de lista y el descuento salen de la nota de pedido. Cuando llegue la factura, sumala a esta entrega para controlar el precio.');
+    avisos.push(...r.motivos.filter((m) => /^PRECIO DE LA NOTA:/.test(m)));
+  }
   if (estado.errorPendientes) avisos.push(`No pude leer las ventas pendientes de iD (${estado.errorPendientes}): no separo nada. Revisá a mano si algo de lo que llegó ya está vendido antes de cargar.`);
   const items = r.checklist.map((leida): ItemCarga => {
     const ren = r.factura.renglones.find((x) => claveCodigo(x.codigo) === claveCodigo(leida.codigo));
@@ -866,6 +870,8 @@ export function planCargaId(r: ResultadoFactura, estado: EstadoCargaId, cargas: 
     if (carga) return { codigo: c.codigo, descripcion, unidades, firma, estado: 'cargado', motivo: textoCarga(carga), opciones: [], carga };
     const otra = Object.entries(cargas).find(([k, x]) => !k.startsWith(`${f.id}|`) && x.firma === firma);
     if (otra) return bloqueado(`Esta misma mercadería (mismo día, remito, código y talles) ya se cargó desde otra entrega (${textoCarga(otra[1])}).`);
+    // Sin factura, el costo sale de la nota: lo que no está en ninguna nota no se carga (27-dic-2026, gax).
+    if (f.soloRemito && !(lista > 0)) return bloqueado('No está en ninguna nota de pedido cargada y no hay factura: no sé su precio. Buscá la nota en Trello o tildala a mano, corregí el código en «✏️ Ver o corregir», o sumá la factura.');
     if (!c.talles) return bloqueado(ids.length > 1
       ? 'No sé qué talles llegaron y el código está en varios productos de Shopify: escribí el remito con los talles («✏️ Ver o corregir») y armá la carga de nuevo.'
       : 'No sé qué talles llegaron: escribí el remito con los talles («✏️ Ver o corregir») y armá la carga de nuevo.');

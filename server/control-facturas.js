@@ -98,6 +98,13 @@ export function limpiarFactura(f) {
     // Target (19-nov-2026): la empresa del grupo que factura y la comparación de precio por neto.
     ...(f?.emisor ? { emisor: txt(f.emisor, 40) } : {}),
     ...(f?.soloNeto === true ? { soloNeto: true } : {}),
+    // iD solo con el remito (27-dic-2026): sin factura todavía, y el precio de la nota con el que se cargó.
+    ...(f?.soloRemito === true ? { soloRemito: true } : {}),
+    ...(Array.isArray(f?.preciosNota) && f.preciosNota.length ? {
+      preciosNota: lista(f.preciosNota, 1000).map((x) => ({
+        codigo: txt(x?.codigo, 80), precioUnitario: num(x?.precioUnitario || 0), bonificacion: num(x?.bonificacion || 0),
+      })),
+    } : {}),
     // Grupo Blanco (16-dic-2026): notas de crédito aplicadas a esta factura (se descuentan en el control).
     ...(Array.isArray(f?.notasCredito) && f.notasCredito.length ? { notasCredito: lista(f.notasCredito, 10).map(limpiarNotaCredito) } : {}),
     ...conIngreso(f),

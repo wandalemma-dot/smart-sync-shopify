@@ -441,6 +441,17 @@ describe('guardado del control de facturas', () => {
     expect((await leerTodo(fn, 'id')).facturas).toEqual([]);
   });
 
+  it('iD solo con el remito (27-dic-2026): guarda la marca y, con la factura, el precio con que se cargó', async () => {
+    const { fn } = memoria();
+    const base = { id: 'R-0013-00125783', fecha: '2026-12-26', renglones: [] };
+    await aplicar(fn, { proveedor: 'id', accion: 'guardarFactura', factura: { ...base, numero: '', soloRemito: true } });
+    expect((await leerTodo(fn, 'id')).facturas[0]).toMatchObject({ numero: '', soloRemito: true });
+    await aplicar(fn, { proveedor: 'id', accion: 'guardarFactura', factura: { ...base, numero: '0011-1', soloRemito: 'si', preciosNota: [{ codigo: 'A', precioUnitario: 25000, bonificacion: 10, otro: 'x' }] } });
+    const f = (await leerTodo(fn, 'id')).facturas[0];
+    expect(f.soloRemito).toBeUndefined();
+    expect(f.preciosNota).toEqual([{ codigo: 'A', precioUnitario: 25000, bonificacion: 10 }]);
+  });
+
   it('Grupo Blanco (16-dic-2026): guarda la nota de crédito de la factura, limpia', async () => {
     const { fn } = memoria();
     const nc = { numero: '0023-00099003', fecha: '2026-12-10', aplicadaA: '0023-00099001', extra: 'x', subtotal: 100, iva: 21, percepciones: 0, total: 121,
