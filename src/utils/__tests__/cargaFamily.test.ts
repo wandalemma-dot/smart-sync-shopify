@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { avisoLiberar, restarYaSumado, bloquearYaSumado, faltaDeItem,
   candidatosPorNombre, cargasDeEntrega, costoFamily, esBrandCo, estadoShopifyEntrega, firmaCarga, leerEstadoCarga,
-  noSeEjecuto, planCargaFamily, talleAlta, tituloFamily, type CargaFamily, type DepsCarga, type EstadoCarga, type PlanCarga, type ProductoCarga,
+  noSeEjecuto, planCargaFamily, talleAlta, tituloFamily, prefijoModelo, codigoHermano, sinColorFinal, type CargaFamily, type DepsCarga, type EstadoCarga, type PlanCarga, type ProductoCarga,
 } from '../cargaFamily';
 import { accionesElegidas, ejecutarCargaFamily, resumenCarga } from './fotosPrueba';
 import { controlarEntregaFamily, entregaDeRemitoFamily, leerEntregaFamily, type EntregaFamily } from '../controlFamily';
@@ -649,5 +649,91 @@ describe('Family con el remito solo, sin planilla (19-dic-2026, gax: «que te d�
     const nuevo = plan.items[1];
     expect(nuevo.estado).toBe('bloqueado');
     expect(nuevo.motivo).toMatch(/No hay planilla.*nombre ni los precios/);
+  });
+});
+
+describe('Family con el remito solo: precio y costo del mismo modelo en otro color (21-dic-2026, gax)', () => {
+  const REM: Remito = { numero: '0001-00002801', fecha: '2026-12-18', renglones: [{ codigo: 'BFRMCFA02', cantidad: 4, talles: [{ talle: 'L', cantidad: 2 }, { talle: '2XL', cantidad: 2 }] }] };
+  const armar = () => {
+    const { fecha, renglones } = entregaDeRemitoFamily(REM, '2026-12-19');
+    const e: EntregaFamily = { id: 'E10', nombre: 'Remito', fecha, renglones, soloRemito: true, shopify: { fecha: 'x', codigos: { BFRMCFA02: [] } } };
+    return controlarEntregaFamily(e, REM, [e]);
+  };
+  const negra = (extra: (v: ProductoCarga['variantes'][number]) => void = () => undefined) => {
+    const p = producto('gid://shopify/Product/50', 'Remera Familyarg x Brand & Co Fired Adams Negro', { S: 1, M: 1, L: 0 });
+    p.variantes.forEach((v) => { v.precio = 39000; v.costo = 16575; extra(v); });
+    return p;
+  };
+  const plan = (p: ProductoCarga, otros: ProductoCarga[] = []) => planCargaFamily(armar(), estadoVacio({
+    porCodigo: { BFRMCFA02: [] }, productos: Object.fromEntries([p, ...otros].map((x) => [x.id, x])),
+    hermanos: { BFRMCFA02: [{ id: p.id, codigo: 'BFRMCFA01' }, ...otros.map((x, i) => ({ id: x.id, codigo: `BFRMCFA0${i + 3}` }))] },
+  }), {});
+
+  it('reconoce los códigos del mismo modelo en otro color (los dos números del final)', () => {
+    expect(prefijoModelo('BFRMCFA02')).toBe('BFRMCFA');
+    expect(prefijoModelo('BSKSH15')).toBe('BSKSH');
+    expect(prefijoModelo('SHBSPEC')).toBeNull();
+    expect(codigoHermano('BFRMCFA01.S', 'BFRMCFA02', true)).toBe('BFRMCFA01');
+    expect(codigoHermano('BFRMCFA01XL', 'BFRMCFA02', true)).toBe('BFRMCFA01');
+    expect(codigoHermano('BFRMCFA02.S', 'BFRMCFA02', true)).toBeNull();
+    expect(codigoHermano('BFRMCFA011.S', 'BFRMCFA02', true)).toBeNull();
+    expect(codigoHermano('BFRMCFA01', 'BFRMCFA02', false)).toBe('BFRMCFA01');
+    expect(codigoHermano('BFRMCFA01 ROPA', 'BFRMCFA02', false)).toBeNull();
+    expect(sinColorFinal('Bermuda Big Skateshort Familyarg Verde Militar')).toBe('Bermuda Big Skateshort Familyarg');
+    expect(sinColorFinal('Remera Familyarg x Brand & Co Fired Adams Negro')).toBe('Remera Familyarg x Brand & Co Fired Adams');
+  });
+
+  it('crea el nuevo con el precio y el costo del otro color; hasta escribir el color no se crea', () => {
+    const it0 = plan(negra()).items[0];
+    expect(it0.estado).toBe('listo');
+    expect(it0.motivo).toMatch(/Escribí el color/);
+    const a = it0.opciones[0].accion!;
+    expect(a.tipo === 'alta' && [a.titulo, a.precio, a.costo, a.variantes.map((v) => `${v.sku}:${v.cantidad}`).join(' '), a.etiquetas[0]])
+      .toEqual(['Remera Familyarg x Brand & Co Fired Adams', 39000, 16575, 'BFRMCFA02.L:2 BFRMCFA02.XXL:2', 'BFRMCFA02']);
+    const p = plan(negra());
+    expect(accionesElegidas(p, {})).toEqual([]);
+    expect(accionesElegidas(p, { BFRMCFA02: { clave: it0.opciones[0].clave, titulo: 'Remera Familyarg x Brand & Co Fired Adams Negro' } })).toEqual([]);
+    const ok = accionesElegidas(p, { BFRMCFA02: { clave: it0.opciones[0].clave, titulo: 'Remera Familyarg x Brand & Co Fired Adams Blanco', costo: 17000 } });
+    expect(ok.map((x) => x.accion.tipo === 'alta' && [x.accion.titulo, x.accion.precio, x.accion.costo])).toEqual([['Remera Familyarg x Brand & Co Fired Adams Blanco', 39000, 17000]]);
+  });
+
+  it('en promo toma el precio tachado y el costo hay que escribirlo', () => {
+    const p = plan(negra((v) => { v.tachado = 39000; v.precio = 25350; v.costo = 10773.75; }));
+    const a = p.items[0].opciones[0];
+    expect(a.accion?.tipo === 'alta' && [a.accion.precio, Number.isNaN(a.accion.costo)]).toEqual([39000, true]);
+    expect(a.avisos.join(' ')).toMatch(/está en promo/);
+    const sinCosto = { BFRMCFA02: { clave: a.clave, titulo: 'Remera Fired Adams Blanco' } };
+    expect(accionesElegidas(p, sinCosto)).toEqual([]);
+    expect(accionesElegidas(p, { BFRMCFA02: { ...sinCosto.BFRMCFA02, costo: 16575 } })).toHaveLength(1);
+  });
+
+  it('dos colores con precios distintos: se elige de cuál tomar; sin talles en el remito sigue bloqueado', () => {
+    const otro = producto('gid://shopify/Product/51', 'Remera Familyarg x Brand & Co Fired Adams Gris', { S: 0 });
+    otro.variantes.forEach((v) => { v.precio = 42000; v.costo = 17850; });
+    const it2 = plan(negra(), [otro]).items[0];
+    expect(it2.estado).toBe('elegir');
+    expect(it2.opciones.map((o) => o.clave)).toEqual(['no', 'hermano:gid://shopify/Product/50', 'hermano:gid://shopify/Product/51']);
+    const igual = producto('gid://shopify/Product/52', 'Remera Familyarg x Brand & Co Fired Adams Gris', { S: 0 });
+    igual.variantes.forEach((v) => { v.precio = 39000; v.costo = 16575; });
+    expect(plan(negra(), [igual]).items[0].estado).toBe('listo');
+    const mezcla = negra((v) => { if (v.talle === 'M') v.precio = 41000; });
+    expect(plan(mezcla).items[0].estado).toBe('bloqueado');
+  });
+
+  it('lectura: busca por SKU el mismo modelo en otro color (solo lectura)', async () => {
+    const gql = shopify({
+      locations: () => ({ locations: { nodes: [{ id: LOC, name: '🟢FAMILYARG' }] } }),
+      publications: () => ({ publications: { nodes: [] } }),
+      productVariants: (v) => ({ productVariants: { pageInfo: sinPagina, nodes: v.q === 'sku:BFRMCFA*'
+        ? [{ sku: 'BFRMCFA01.S', product: { id: 'gid://shopify/Product/50' } }, { sku: 'BFRMCFA02.S', product: { id: 'gid://shopify/Product/99' } }] : [] } }),
+      'vendor:Familyarg': () => ({ products: { pageInfo: sinPagina, nodes: [] } }),
+      'product(id': (v) => ({ product: { id: v.id, title: 'Remera Familyarg x Brand & Co Fired Adams Negro', status: 'ACTIVE', tags: [], productType: 'Remera', variants: { nodes: [
+        { id: 'v1', title: 'S', sku: 'BFRMCFA01.S', price: '39000.00', compareAtPrice: null, inventoryItem: { id: 'i1', tracked: true, unitCost: { amount: '16575.0' }, inventoryLevel: null } },
+      ] } } }),
+    });
+    const estado = await leerEstadoCarga(armar().entrega.renglones, gql);
+    expect(estado.hermanos).toEqual({ BFRMCFA02: [{ id: 'gid://shopify/Product/50', codigo: 'BFRMCFA01' }] });
+    expect(estado.productos['gid://shopify/Product/50'].variantes[0]).toMatchObject({ precio: 39000, costo: 16575, tachado: null });
+    expect(gql.mock.calls.every(([q]) => !/^\s*mutation/.test(q))).toBe(true);
   });
 });
